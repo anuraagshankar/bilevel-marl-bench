@@ -106,6 +106,7 @@ class PacmanCTF(AECEnv):
     """
 
     metadata = {"name": "pacman_ctf", "render_modes": ["human"], "is_parallelizable": True}
+    role_names = ROLES
 
     def __init__(self, map_name="default", red_roles=None, blue_roles=None, attacker_food=5,
                  border_fraction=0.25, max_steps=1200, map_size=(34, 18), end_reward_only=False,
@@ -152,14 +153,15 @@ class PacmanCTF(AECEnv):
             mine = self._red if i in self._red else state.blue_team
             self._teams[a] = ([i] + [j for j in mine if j != i], [j for j in range(len(names)) if j not in mine])
 
-        self._roles = {}
-        for team, roles in (("red", red_roles), ("blue", blue_roles)):
-            expanded = [r for r, c in (roles or {"free": counts[team]}).items() for _ in range(c)]
-            if len(expanded) != counts[team] or not set(expanded) <= set(ROLES):
+        roles = {}
+        for team, given in (("red", red_roles), ("blue", blue_roles)):
+            expanded = [r for r, c in (given or {"free": counts[team]}).items() for _ in range(c)]
+            if len(expanded) != counts[team]:
                 raise ValueError(f"{team}_roles must give {counts[team]} agents with roles from {ROLES}")
             for j, r in enumerate(expanded):
-                self._roles[f"{team}_{j}"] = r
-        self._set_zones()
+                roles[f"{team}_{j}"] = r
+        self.agents = []
+        self.set_roles(roles)
 
         w, h = self.layout.width, self.layout.height
         n, food = len(names), self.layout.total_food
@@ -174,6 +176,18 @@ class PacmanCTF(AECEnv):
                 "vector": spaces.Box(np.array(low), np.array(high), dtype=np.int32),
             })
         self.action_spaces = {a: spaces.Discrete(len(ACTIONS)) for a in names}
+
+    def set_roles(self, roles):
+        """roles: {agent: role from ROLES, or None for no role yet}, for every agent.
+        Can be changed after reset, as BilevelEnvWrapper does. With None the agent plays as free
+        and its role one-hot is all 0.
+        """
+        if set(roles) != set(self.possible_agents) or not set(roles.values()) <= set(ROLES) | {None}:
+            raise ValueError(f"roles must give every agent of {self.possible_agents} a role from {ROLES} or None")
+        self._roles = dict(roles)
+        self._set_zones()
+        if self.agents:
+            self._update_infos()
 
     def _set_zones(self):
         """Defender zones: the home cells fewest moves from the enemy side are the border zone, the
