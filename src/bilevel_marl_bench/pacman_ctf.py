@@ -101,14 +101,15 @@ class PacmanCTF(AECEnv):
                              scared_timer x n, num_carrying x n, num_returned x n,
                              one-hot role x team size]}
     Per-agent entries are ordered self, teammates, enemies. The score is from the agent's team's view.
-    Reward: change in the team's score (zero-sum). Moves that are illegal or break the agent's
+    Reward: change in the team's score (zero-sum), or the win/loss with end_reward_only. Moves that are illegal or break the agent's
     role become Stop; infos[agent]["action_mask"] marks the allowed actions.
     """
 
     metadata = {"name": "pacman_ctf", "render_modes": ["human"], "is_parallelizable": True}
 
     def __init__(self, map_name="default", red_roles=None, blue_roles=None, attacker_food=5,
-                 border_fraction=0.25, max_steps=1200, map_size=(34, 18), render_mode=None):
+                 border_fraction=0.25, max_steps=1200, map_size=(34, 18), end_reward_only=False,
+                 render_mode=None):
         """map_name: a .txt file in maps/, or "random" for a new generated maze every reset.
         red_roles/blue_roles: {role: count}, all free by default.
         attacker_food: food a greedy attacker must carry before returning, and the most a capped one carries.
@@ -116,6 +117,7 @@ class PacmanCTF(AECEnv):
         that form the border zone; the rest is the deep zone.
         max_steps: total moves over all agents, as in the original.
         map_size: (width, height) of random maps, the contest's size by default. Width must be even.
+        end_reward_only: reward +1 for a win, -1 for a loss and 0 for a tie when the game ends, 0 otherwise.
         """
         if not 0 < border_fraction < 1:
             raise ValueError("border_fraction must be between 0 and 1")
@@ -123,6 +125,7 @@ class PacmanCTF(AECEnv):
             raise ValueError("map_size width must be even")
         self.map_name = map_name
         self.map_size = tuple(map_size)
+        self.end_reward_only = end_reward_only
         self.border_fraction = border_fraction
         if map_name == "random":
             self.layout = _random_layout(0, self.map_size)
@@ -342,9 +345,11 @@ class PacmanCTF(AECEnv):
                     self.state.data._food_eaten = None
                     s.num_carrying -= 1
             change = self.state.get_score() - score
+            self._over = self.state.is_over() or self.state.data.timeleft <= 0
+            if self.end_reward_only:  # +1 win, -1 loss, 0 tie, only when the game ends.
+                change = int(np.sign(self.state.get_score())) if self._over else 0
             for a in self.agents:
                 self.rewards[a] = change if self._index[a] in self._red else -change
-            self._over = self.state.is_over() or self.state.data.timeleft <= 0
             self._update_infos()
             if self.render_mode == "human":
                 self.render()
