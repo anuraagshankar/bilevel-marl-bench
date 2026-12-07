@@ -4,7 +4,7 @@ from bilevel_marl_bench import make
 
 env = make(
     "pacman_ctf",
-    map_name="crowded",
+    map_name="random",
     red_roles={"border": 1, "greedy": 1},
     blue_roles={"deep": 1, "capped": 1},
     attacker_food=5,

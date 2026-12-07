@@ -13,9 +13,12 @@ from pettingzoo import AECEnv
 from ._internal.pacman_ctf import layout as layouts
 from ._internal.pacman_ctf.capture import SCARED_TIME, SONAR_NOISE_RANGE, GameState
 from ._internal.pacman_ctf.game import Actions, Directions
+from ._internal.pacman_ctf.maze_generator import generate_maze
 
 FRAME_TIME = 0.03  # Seconds per move in human rendering.
 MAPS = os.path.join(os.path.dirname(layouts.__file__), "maps")
+MAX_SEED = 99999999  # Random maze seeds, as in the contest.
+MAZE_TRIES = 100  # Seeds tried before a random map size is given up as too small.
 ACTIONS = [Directions.NORTH, Directions.SOUTH, Directions.EAST, Directions.WEST, Directions.STOP]
 # Grid channels, from the observing agent's point of view.
 CHANNELS = ["walls", "my_food", "enemy_food", "my_capsules", "enemy_capsules", "self", "teammates", "enemies"]
@@ -23,6 +26,26 @@ CHANNELS = ["walls", "my_food", "enemy_food", "my_capsules", "enemy_capsules", "
 # deep: keeps to the rest of the home side.
 # greedy: can't return home until it carries attacker_food. capped: can't carry more than attacker_food.
 ROLES = ["free", "border", "deep", "greedy", "capped"]
+
+
+def _random_layout(seed, size):
+    """A width x height maze from the contest's generator, keeping the global random state.
+    Seeds whose maze has no room for all its food and capsules are replaced by new ones.
+    """
+    w, h = size
+    state = random.getstate()
+    rng = random.Random(seed)
+    try:
+        for _ in range(MAZE_TRIES):
+            s = rng.randint(1, MAX_SEED)
+            try:
+                text = generate_maze(s, h - 2, (w - 2) // 2)
+            except (RuntimeError, ValueError, IndexError):  # Too little room at this size.
+                continue
+            return layouts.Layout(f"random{s}", text.split("\n"))
+    finally:
+        random.setstate(state)
+    raise ValueError(f"cannot generate a random map of size {w} x {h}; try a larger map_size")
 
 
 def _neighbours(cell):
@@ -85,16 +108,26 @@ class PacmanCTF(AECEnv):
     metadata = {"name": "pacman_ctf", "render_modes": ["human"], "is_parallelizable": True}
 
     def __init__(self, map_name="default", red_roles=None, blue_roles=None, attacker_food=5,
-                 border_fraction=0.25, max_steps=1200, render_mode=None):
-        """map_name: a .txt file in maps/. red_roles/blue_roles: {role: count}, all free by default.
+                 border_fraction=0.25, max_steps=1200, map_size=(34, 18), render_mode=None):
+        """map_name: a .txt file in maps/, or "random" for a new generated maze every reset.
+        red_roles/blue_roles: {role: count}, all free by default.
         attacker_food: food a greedy attacker must carry before returning, and the most a capped one carries.
         border_fraction: fraction of each home side's cells, those fewest moves from the enemy side,
         that form the border zone; the rest is the deep zone.
         max_steps: total moves over all agents, as in the original.
+        map_size: (width, height) of random maps, the contest's size by default. Width must be even.
         """
         if not 0 < border_fraction < 1:
             raise ValueError("border_fraction must be between 0 and 1")
-        self.layout = layouts.get_layout(os.path.join(MAPS, f"{map_name}.txt"))
+        if map_size[0] % 2:
+            raise ValueError("map_size width must be even")
+        self.map_name = map_name
+        self.map_size = tuple(map_size)
+        self.border_fraction = border_fraction
+        if map_name == "random":
+            self.layout = _random_layout(0, self.map_size)
+        else:
+            self.layout = layouts.get_layout(os.path.join(MAPS, f"{map_name}.txt"))
         self.attacker_food = attacker_food
         self.max_steps = max_steps
         self.render_mode = render_mode
@@ -123,29 +156,9 @@ class PacmanCTF(AECEnv):
                 raise ValueError(f"{team}_roles must give {counts[team]} agents with roles from {ROLES}")
             for j, r in enumerate(expanded):
                 self._roles[f"{team}_{j}"] = r
+        self._set_zones()
 
-        # Defender zones: the home cells fewest moves from the enemy side are the border zone, the
-        # rest the deep zone. Border defenders may also cross the enemy side. Border pieces are
-        # joined by their shortest connecting paths, and the deep zone keeps only its largest
-        # piece, so a defender is never shut in a small pocket.
-        # Stored as the maze distance to the zone, from every cell.
         w, h = self.layout.width, self.layout.height
-        cells = [(x, y) for x in range(w) for y in range(h) if not self.layout.walls[x][y]]
-        self._zones = {}
-        for team in ("red", "blue"):
-            home = {c for c in cells if (c[0] < w // 2) == (team == "red")}
-            to_enemy = self._distances([c for c in cells if c not in home])
-            moves = sorted(to_enemy.get(c, np.inf) for c in home)
-            d = moves[max(0, math.ceil(border_fraction * len(moves)) - 1)]
-            border = {c for c in home if to_enemy.get(c, np.inf) <= d}
-            if border == home:
-                raise ValueError("border_fraction leaves no deep zone")
-            border |= set(cells) - home
-            zones = {"border": _connect(_pieces(border), set(cells)), "deep": _pieces(home - border)[0]}
-            for a in names:
-                if a.startswith(team) and self._roles[a] in zones:
-                    self._zones[a] = self._distances(zones[self._roles[a]])
-
         n, food = len(names), self.layout.total_food
         noise = (SONAR_NOISE_RANGE - 1) // 2
         self.observation_spaces = {}
@@ -158,6 +171,30 @@ class PacmanCTF(AECEnv):
                 "vector": spaces.Box(np.array(low), np.array(high), dtype=np.int32),
             })
         self.action_spaces = {a: spaces.Discrete(len(ACTIONS)) for a in names}
+
+    def _set_zones(self):
+        """Defender zones: the home cells fewest moves from the enemy side are the border zone, the
+        rest the deep zone. Border defenders may also cross the enemy side. Border pieces are
+        joined by their shortest connecting paths, and the deep zone keeps only its largest
+        piece, so a defender is never shut in a small pocket.
+        Stored as the maze distance to the zone, from every cell.
+        """
+        w, h = self.layout.width, self.layout.height
+        cells = [(x, y) for x in range(w) for y in range(h) if not self.layout.walls[x][y]]
+        self._zones = {}
+        for team in ("red", "blue"):
+            home = {c for c in cells if (c[0] < w // 2) == (team == "red")}
+            to_enemy = self._distances([c for c in cells if c not in home])
+            moves = sorted(to_enemy.get(c, np.inf) for c in home)
+            d = moves[max(0, math.ceil(self.border_fraction * len(moves)) - 1)]
+            border = {c for c in home if to_enemy.get(c, np.inf) <= d}
+            if border == home:
+                raise ValueError("border_fraction leaves no deep zone")
+            border |= set(cells) - home
+            zones = {"border": _connect(_pieces(border), set(cells)), "deep": _pieces(home - border)[0]}
+            for a in self.possible_agents:
+                if a.startswith(team) and self._roles[a] in zones:
+                    self._zones[a] = self._distances(zones[self._roles[a]])
 
     def _distances(self, sources):
         """Breadth-first maze distance from the nearest source cell."""
@@ -213,6 +250,9 @@ class PacmanCTF(AECEnv):
     def reset(self, seed=None, options=None):
         if seed is not None:
             random.seed(seed)  # The game's sonar noise uses the global random module.
+        if self.map_name == "random":
+            self.layout = _random_layout(random.randint(1, MAX_SEED), self.map_size)
+            self._set_zones()
         self.state = GameState()
         self.state.initialize(self.layout, len(self.possible_agents))
         self.state.data.timeleft = self.max_steps

@@ -93,7 +93,7 @@ class Maze:
       if not 0 in slots:
         if self.root.grid[min(slots)-1][add_c+i] == E: slots.remove(min(slots))
         if len(slots) <= gaps: return 0
-      if not self.root.c-1 in slots:
+      if not self.root.r-1 in slots:
         if self.root.grid[max(slots)+1][add_c+i] == E: slots.remove(max(slots))
       if len(slots) <= gaps: return 0
       random.shuffle(slots)
@@ -107,7 +107,7 @@ class Maze:
       if not 0 in slots:
         if self.root.grid[add_r+i][min(slots)-1] == E: slots.remove(min(slots))
         if len(slots) <= gaps: return 0
-      if not self.root.r-1 in slots:
+      if not self.root.c-1 in slots:
         if self.root.grid[add_r+i][max(slots)+1] == E: slots.remove(max(slots))
       if len(slots) <= gaps: return 0
       random.shuffle(slots)
@@ -135,7 +135,6 @@ def make_with_prison(room, depth, gaps=1, vert=True, min_width=1, gap_factor=0.5
 
 
   add_r, add_c = room.anchor
-  print(p)
   for j in range(p):
     cur_col = 2*(j+1)-1
     for row in range(room.r):
@@ -229,7 +228,10 @@ def add_pacman_stuff(maze, max_food=60, max_capsules=4, to_skip=0):
 
   ## add capsules
   total_capsules = 0
+  tries = 0
   while total_capsules < max_capsules:
+    tries += 1
+    if tries > MAX_PLACE_TRIES: raise RuntimeError('no room for capsules')
     row = random.randint(1, maze.r-1)
     col = random.randint(1 + to_skip, (maze.c // 2) - 2)
     if (row > maze.r-6) and (col < 6): continue
@@ -240,7 +242,10 @@ def add_pacman_stuff(maze, max_food=60, max_capsules=4, to_skip=0):
       total_capsules += 2
 
   ## extra random food
+  tries = 0
   while total_food < max_food:
+    tries += 1
+    if tries > MAX_PLACE_TRIES: raise RuntimeError('no room for food')
     row = random.randint(1, maze.r-1)
     col = random.randint(1 + to_skip, (maze.c // 2) - 1)
     if (row > maze.r-6) and (col < 6): continue
@@ -251,12 +256,14 @@ def add_pacman_stuff(maze, max_food=60, max_capsules=4, to_skip=0):
       total_food += 2
 
 MAX_DIFFERENT_MAZES = 10000
+MAX_PLACE_TRIES = 10000
 
-def generate_maze(seed = None):
+def generate_maze(seed = None, rows = 16, cols = 16):
+  """rows x cols is one half without the border; the map is (rows + 2) x (2 * cols + 2)."""
   if not seed:
     seed = random.randint(1,MAX_DIFFERENT_MAZES)
   random.seed(seed)
-  maze = Maze(16,16)
+  maze = Maze(rows, cols)
   gap_factor = min(0.65,random.gauss(0.5,0.1))
   skip = make_with_prison(maze, depth=0, gaps=3, vert=True, min_width=1, gap_factor=gap_factor)
   maze.to_map()

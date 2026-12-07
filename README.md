@@ -131,7 +131,7 @@ Roles are:
 
 Defenders (`border` and `deep`) never eat food. Moves that break an agent's role become Stop. `infos[agent]["action_mask"]` marks the allowed actions.
 
-`map_name` is `"default"` (used if omitted), `"tiny"`, `"open"`, `"alley"`, `"blox"`, `"crowded"`, `"distant"`, `"fast"`, `"jumbo"`, `"medium"`, `"office"`, `"strategic"` or `"test"`.
+`map_name` is `"default"` (used if omitted), `"tiny"`, `"open"`, `"alley"`, `"blox"`, `"crowded"`, `"distant"`, `"fast"`, `"jumbo"`, `"medium"`, `"office"`, `"strategic"`, `"test"`, or `"random"` (a new generated maze every reset, as in the original contest). Random maps are 34 x 18 by default; set another (width, height) with `map_size`, e.g. `map_size=(46, 25)`.
 
 ## Examples
 
