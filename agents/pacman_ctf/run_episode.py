@@ -1,0 +1,61 @@
+"""Runs one self-play episode with MCTS and collects the experience."""
+
+from bilevel_marl_bench import make
+from bilevel_marl_bench.bilevel_env_wrapper import BilevelEnvWrapper
+from bilevel_marl_bench.pacman_ctf import CHANNELS
+from model import Net
+from observation_builder import Team, build_initial_observation, build_observation, with_prev_action
+from run_simulations import TEAMS, run_simulations
+
+
+def run_episode(model, env, num_simulations=800):
+    """model: the network (model.Net). env: BilevelEnvWrapper over pacman_ctf with end_reward_only.
+    Returns the experience: one dict per step (the first is the role choice) with, keyed by agent,
+    the network input x, mask, pi, P, and z (the agent's game result: +1 win, -1 loss, 0 tie);
+    and V (network value, blue agent 0's view).
+    """
+    assert env.unwrapped.end_reward_only, "rewards must be the game result: make the env with end_reward_only=True"
+    model.eval()
+    max_time = env.unwrapped.max_steps
+    obs, infos = env.reset()
+    # Food at the start, read from the game state: max over the two sides (some maps are uneven).
+    # Only a normalization constant.
+    grid = env.unwrapped.observe("red_0")["grid"]
+    total_food = max(grid[CHANNELS.index("my_food")].sum(), grid[CHANNELS.index("enemy_food")].sum())
+
+    experience = []
+    z = {a: 0 for a in env.possible_agents}
+    choosing, done = True, False
+    while not done:
+        # Role step: initial observation; afterwards the env observation carries the roles.
+        if choosing:
+            x = {f"{t}_0": build_initial_observation(Team[t.upper()]) for t in TEAMS}
+        else:
+            x = {f"{t}_0": build_observation(obs[f"{t}_0"], Team[t.upper()], total_food, max_time) for t in TEAMS}
+        masks = {a: infos[a]["action_mask"] for a in env.agents}
+        pi, P, V, actions = run_simulations(model, env, x, masks, total_food, max_time, num_simulations)
+        # Agent 1's input: agent 0's observation with the previous action channels set to the played a0.
+        for t in TEAMS:
+            x[f"{t}_1"] = with_prev_action(x[f"{t}_0"], actions[f"{t}_0"])
+        experience.append({"x": x, "mask": masks, "pi": pi, "P": P, "V": V})
+
+        obs, rewards, terms, truncs, infos = env.step(actions)
+        for a in rewards:
+            z[a] += rewards[a]
+        choosing = False
+        done = any(terms.values()) or any(truncs.values())
+
+    # Game result back to every step (rewards are already zero-sum, per agent).
+    for step in experience:
+        step["z"] = dict(z)
+    return experience
+
+
+if __name__ == "__main__":
+    max_time = 40  # Sample value for now: 10 rounds.
+    env = BilevelEnvWrapper(make("pacman_ctf", map_name="random", end_reward_only=True, max_steps=max_time))
+    experience = run_episode(Net(), env, num_simulations=20)
+    step = experience[0]
+    print("steps:", len(experience), "(first is the role choice)")
+    print("x:", {a: v.shape for a, v in step["x"].items()})
+    print("pi:", step["pi"], "\nP:", step["P"], "\nV:", step["V"], "\nz:", step["z"])

@@ -1,0 +1,126 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath}
+\usepackage{enumitem}
+\usepackage[skins,breakable]{tcolorbox}
+\newtcolorbox{notebox}{breakable, enhanced, colback=yellow!12, colframe=yellow!60!black, boxrule=0.5pt, arc=2mm, left=6pt, right=6pt, top=4pt, bottom=4pt, before skip=10pt, after skip=10pt}
+\usepackage{hyperref}
+\setlength{\parindent}{0pt}
+
+\title{Pacman CTF Agents}
+\date{}
+
+\begin{document}
+\maketitle
+\vspace{-3em}
+
+\section{State / observation representation}
+
+\begin{itemize}
+  \item Convention: blue $= 0$, red $= 1$
+  \item Joint observation for both agents of my team (agent 0, agent 1)
+  \item Channels, each $H \times W$ (order to be grouped later; same network for red and blue):
+  \begin{enumerate}
+    \item Team color: all 0 if blue, all 1 if red
+    \item Walls
+    \item Food my team tries to eat
+    \item Food opponents try to eat
+    \item Capsules we try to eat
+    \item Capsules they try to eat
+    \item Agent 0 position
+    \item Agent 1 position
+    \item Enemy positions if visible, else 0
+    \item Score: all my team's score $/ F$ (negative if losing), $F$ = total food
+    \item Time left: all timeleft / max time
+    \item is\_pacman: 4 channels (agent 0, agent 1, opponent 1, opponent 2)
+    \item Scared timer, normalized: 4 channels
+    \item Num carrying, normalized: 4 channels
+    \item Num returned, normalized: 4 channels
+    \item Role, one-hot over 5 roles: 10 channels (5 agent 0, 5 agent 1)
+    \item Play area: 1 inside current map, 0 in padding
+    \item Previous agent's action, one-hot: 5 channels (all 0 for agent 0; agent 0's action for agent 1)
+  \end{enumerate}
+  \item Total: 43 channels
+  \item All maps padded to max size ($46 \times 26$, jumbo); padded cells marked as walls
+  \item \texttt{test} map not used: no food, so $F = 0$
+\end{itemize}
+
+\section{Output representation}
+
+\begin{itemize}
+  \item Autoregressive approach
+  \item One vector of 5 action probabilities
+  \item One real number: value of the state -- value is outputted twice since it is a mandatory output of the NN; only consider value from the first agent's output as convention
+\end{itemize}
+
+\section{Methodology}
+
+\begin{itemize}
+  \item AlphaZero inspired implementation, but for simultaneous partially observable multi-agent environments
+  \item Numbers similar to AlphaZero for now (draft, to be changed)
+  \item 800 simulations from the state where I train or the agent takes an action
+  \item One simulation:
+  \begin{enumerate}
+    \item Start state $s_0$
+    \item Observations of red agent 0 and blue agent 0 through the network
+    \item PUCT gives their actions $a^R_0$, $a^B_0$
+    \item Pass these actions to agent 1 of each team
+    \item New observations of agent 1 through the network; PUCT gives $a^R_1$, $a^B_1$
+    \item Joint action through the env $\rightarrow$ new state $s_1$
+    \item $s_1$ never visited: simulation terminates
+    \item Value: blue (team 0) value of $s_1$; red value $=$ negative of it
+    \item Go back up the tree, update $W$, counts $N$, then $Q$ values ($Q = W/N$; only $W$ and $N$ stored)
+    \item Start next simulation
+  \end{enumerate}
+  \item PUCT as in AlphaZero: pick $\arg\max_a \, Q(s,a) + U(s,a)$
+  \item $U(s,a) = c \, P(s,a) \, \dfrac{\sqrt{\sum_b N(s,b)}}{1 + N(s,a)}$
+  \item $Q = 0$ for unvisited state-action pairs
+  \item Separate trees per team (red, blue): observations differ; no access to the global state, only observations
+  \item $Q$ values per observation and joint action of the team's two agents
+  \item Branching factor up to 25, given the valid actions
+\end{itemize}
+
+\begin{notebox}
+\textbf{Note:} two-level tree per team, as in the simulation steps
+\begin{itemize}
+  \item $o \rightarrow a_0$: 5 branches, prior $P(a_0)$
+  \item $\rightarrow a_1$: 5 branches, prior $P(a_1 \mid a_0)$; $Q$ per joint action $(a_0, a_1)$
+  \item Not a flat PUCT over all 25 joint actions with prior $P(a_0)\,P(a_1 \mid a_0)$: needs a pass per $a_0$, not feasible for larger environments
+  \item Keeps this part of the implementation consistent across environments
+  \item Potential for parallelizing: one batch of 12 (per team: 1 observation for $a_0$, 5 for $a_1$) gives all 25 joint action probabilities at once; still not feasible for e.g.\ 30 agents
+\end{itemize}
+\end{notebox}
+
+\begin{notebox}
+\textbf{Note:} interesting place to test width-based planning
+\begin{itemize}
+  \item E.g.\ 25 agents in combined arms: $2^{25}$ joint actions per step
+  \item Breadth-first search can prune many of them with novelty-based pruning
+  \item Not needed much in Pacman: only up to 25 joint actions
+\end{itemize}
+\end{notebox}
+
+\section{Network architecture (benchmark)}
+
+\begin{itemize}
+  \item AlphaZero-style ResNet, scaled down; one network with two heads (policy, value)
+  \item Input: $43 \times 26 \times 46$
+  \item Stem: $3 \times 3$ conv, 64 filters, batch norm, ReLU
+  \item 6 residual blocks, each: $3 \times 3$ conv (64), batch norm, ReLU, $3 \times 3$ conv (64), batch norm, add skip, ReLU
+  \item Policy head: $1 \times 1$ conv (2), batch norm, ReLU, fully connected $\rightarrow$ 5 logits, invalid actions masked, softmax
+  \item Value head: $1 \times 1$ conv (1), batch norm, ReLU, fully connected (64), ReLU, fully connected $\rightarrow$ 1, tanh
+  \item About 0.56M parameters (AlphaZero: 20 blocks, 256 filters)
+\end{itemize}
+
+\section{Loss}
+
+\begin{itemize}
+  \item AlphaZero loss: $l = (z - v)^2 - \pi^\top \log p + c\,\lVert\theta\rVert^2$
+  \item $v$: value output; $z$: game result from the team's view ($+1$ win, $-1$ loss, $0$ tie; \texttt{end\_reward\_only})
+  \item $p$: policy output; $\pi$: root visit counts, $\pi(a) = N(a)^{1/\tau} / \sum_b N(b)^{1/\tau}$
+  \item $c = 10^{-4}$ (L2 regularization)
+  \item Value term: only on agent 0's pass
+  \item Policy targets: agent 0 $\rightarrow$ visit counts over $a_0$ at the root; agent 1 $\rightarrow$ visit counts over $a_1$ at the second-level node of the played $a_0$
+\end{itemize}
+
+\end{document}
