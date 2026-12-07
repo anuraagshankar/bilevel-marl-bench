@@ -210,8 +210,14 @@ class Grid:
                 base *= 2
         return hash(h)
 
+    def _empty(self):
+        """A grid of the same size without filling data (the caller sets it)."""
+        g = Grid.__new__(Grid)
+        g.CELLS_PER_INT, g.width, g.height = self.CELLS_PER_INT, self.width, self.height
+        return g
+
     def copy(self):
-        g = Grid(self.width, self.height)
+        g = self._empty()
         g.data = [x[:] for x in self.data]
         return g
 
@@ -219,7 +225,7 @@ class Grid:
         return self.copy()
 
     def shallow_copy(self):
-        g = Grid(self.width, self.height)
+        g = self._empty()
         g.data = self.data
         return g
 
@@ -403,7 +409,8 @@ class GameStateData:
     def deep_copy(self):
         state = GameStateData(self)
         state.food = self.food.deep_copy()
-        state.layout = self.layout.deep_copy()
+        # The layout never changes after it is built: share it instead of re-parsing its text.
+        state.layout = self.layout
         state._agent_moved = self._agent_moved
         state._food_eaten = self._food_eaten
         state._food_added = self._food_added

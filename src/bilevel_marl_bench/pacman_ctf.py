@@ -310,12 +310,18 @@ class PacmanCTF(AECEnv):
 
         team, enemies = self._teams[agent]
         order = team + enemies
-        my_food, enemy_food = obs.get_red_food(), obs.get_blue_food()
+        # Walls never change within a layout: convert them once per layout.
+        if getattr(self, "_walls_layout", None) is not self.layout:
+            self._walls, self._walls_layout = grid(self.layout.walls), self.layout
+        # Food split at the middle column, as get_red_food / get_blue_food do.
+        food, half = grid(obs.data.food), self.layout.width // 2
+        my_food, enemy_food = food.copy(), food.copy()
+        my_food[:, half:], enemy_food[:, :half] = 0, 0
         my_caps, enemy_caps = obs.get_red_capsules(), obs.get_blue_capsules()
         if not red:
             my_food, enemy_food, my_caps, enemy_caps = enemy_food, my_food, enemy_caps, my_caps
         channels = [
-            grid(obs.get_walls()), grid(my_food), grid(enemy_food), mark(my_caps), mark(enemy_caps),
+            self._walls, my_food, enemy_food, mark(my_caps), mark(enemy_caps),
             mark([obs.get_agent_position(i)]),
             mark([obs.get_agent_position(j) for j in team[1:]]),
             mark([obs.get_agent_position(j) for j in enemies]),

@@ -288,16 +288,11 @@ class GameState:
 
 def make_half_grid(grid, red):
     halfway = grid.width // 2
-    half_grid = Grid(grid.width, grid.height, False)
-    if red:
-        xrange = range(halfway)
-    else:
-        xrange = range(halfway, grid.width)
-
-    for y in range(grid.height):
-        for x in xrange:
-            if grid[x][y]: half_grid[x][y] = True
-
+    half_grid = grid._empty()
+    # Columns of the team's half are copied (as booleans), the rest are all False.
+    keep = range(halfway) if red else range(halfway, grid.width)
+    half_grid.data = [[bool(v) for v in col] if x in keep else [False] * grid.height
+                      for x, col in enumerate(grid.data)]
     return half_grid
 
 
