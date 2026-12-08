@@ -8,11 +8,14 @@ from observation_builder import Team, build_initial_observation, build_observati
 from run_simulations import TEAMS, run_simulations
 
 
-def run_episode(model, env, num_simulations=800):
+def run_episode(model, env, num_simulations=800, teams=TEAMS, gamma=1.0, normalize_q=False):
     """model: the network (model.Net). env: BilevelEnvWrapper over pacman_ctf with end_reward_only.
+    teams: the teams that search (see run_simulations); the other team plays random legal actions.
+    gamma: discount per step. normalize_q: MuZero-style Q rescaling in the search (run_simulations).
     Returns the experience: one dict per step (the first is the role choice) with, keyed by agent,
-    the network input x, mask, pi, P, and z (the agent's game result: +1 win, -1 loss, 0 tie);
-    and V (network value, blue agent 0's view).
+    the network input x, pi and P (searching teams' agents only), mask, and z (the agent's game result:
+    +1 win, -1 loss, 0 tie, times gamma^k at the step k steps before the end); and V (network value,
+    blue agent 0's view).
     """
     assert env.unwrapped.end_reward_only, "rewards must be the game result: make the env with end_reward_only=True"
     model.eval()
@@ -29,13 +32,14 @@ def run_episode(model, env, num_simulations=800):
     while not done:
         # Role step: initial observation; afterwards the env observation carries the roles.
         if choosing:
-            x = {f"{t}_0": build_initial_observation(Team[t.upper()]) for t in TEAMS}
+            x = {f"{t}_0": build_initial_observation(Team[t.upper()]) for t in teams}
         else:
-            x = {f"{t}_0": build_observation(obs[f"{t}_0"], Team[t.upper()], total_food, max_time) for t in TEAMS}
+            x = {f"{t}_0": build_observation(obs[f"{t}_0"], Team[t.upper()], total_food, max_time) for t in teams}
         masks = {a: infos[a]["action_mask"] for a in env.agents}
-        pi, P, V, actions = run_simulations(model, env, x, masks, total_food, max_time, num_simulations)
+        pi, P, V, actions = run_simulations(model, env, x, masks, total_food, max_time, num_simulations, teams,
+                                            gamma, normalize_q)
         # Agent 1's input: agent 0's observation with the previous action channels set to the played a0.
-        for t in TEAMS:
+        for t in teams:
             x[f"{t}_1"] = with_prev_action(x[f"{t}_0"], actions[f"{t}_0"])
         experience.append({"x": x, "mask": masks, "pi": pi, "P": P, "V": V})
 
@@ -45,9 +49,10 @@ def run_episode(model, env, num_simulations=800):
         choosing = False
         done = any(terms.values()) or any(truncs.values())
 
-    # Game result back to every step (rewards are already zero-sum, per agent).
-    for step in experience:
-        step["z"] = dict(z)
+    # Game result back to every step (rewards are already zero-sum, per agent), discounted: the reward comes
+    # on the last step, so the step k steps before it gets gamma^k z.
+    for i, step in enumerate(experience):
+        step["z"] = {a: gamma ** (len(experience) - 1 - i) * r for a, r in z.items()}
     return experience
 
 

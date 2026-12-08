@@ -6,6 +6,7 @@
 \newtcolorbox{notebox}{breakable, enhanced, colback=yellow!12, colframe=yellow!60!black, boxrule=0.5pt, arc=2mm, left=6pt, right=6pt, top=4pt, bottom=4pt, before skip=10pt, after skip=10pt}
 \usepackage{hyperref}
 \setlength{\parindent}{0pt}
+\newcommand{\datehead}[1]{\par\bigskip{\Large\bfseries #1}\par\medskip}
 
 \title{Pacman CTF Agents}
 \date{}
@@ -13,6 +14,8 @@
 \begin{document}
 \maketitle
 \vspace{-3em}
+
+\datehead{7 December 2026: understanding Pacman and an AlphaZero-style implementation}
 
 \section{State / observation representation}
 
@@ -121,6 +124,42 @@
   \item $c = 10^{-4}$ (L2 regularization)
   \item Value term: only on agent 0's pass
   \item Policy targets: agent 0 $\rightarrow$ visit counts over $a_0$ at the root; agent 1 $\rightarrow$ visit counts over $a_1$ at the second-level node of the played $a_0$
+\end{itemize}
+
+\bigskip\hrule
+
+\datehead{7 December 2026 (night): first experiment, implementation with self-play}
+
+\begin{itemize}
+  \item Through experimentation, based on the Mac Studio compute: episode collection on 12 processes in parallel
+  \item Run for 8.5 hours; roughly 3000 episodes trained on
+  \item Env max steps: 800; number of simulations: 50
+  \item Agents trained on self-play
+  \item Result: post training, the agents didn't really learn anything
+  \item Both learned to just take defensive roles
+  \item Intuition: as in a shooting game, if someone randomly tries to steal something from me, I'd like to defend; not enough incentive to attack, more incentive to defend
+\end{itemize}
+
+\bigskip\hrule
+
+\datehead{8 December 2026}
+
+\begin{itemize}
+  \item A bunch of changes made, both to simplify and to solve a very minimal use case
+  \item All changes made on the Mac Studio: original code (main branch) pulled there, then changed
+  \item Changes:
+  \begin{enumerate}
+    \item (7 December night) Self-play runs on separate workers: 24 workers run the simulations; main process keeps the replay buffer and the gradient steps
+    \item Discount factor 0.99 per joint move: actual reward at the end of the episode back-propagated with 0.99; leaf values from the value head also discounted when back-propagated in the simulations
+    \item Only one small map: \texttt{open} ($20 \times 8$), instead of a bunch of small maps
+    \item Only blue trained; red set to a random play agent (does not learn): self-play could become a stalemate
+    \item Learned midway through the second run: scale of the $Q$ values really squeezed together; MuZero technique applied during sampling: min-max scaling of $Q$ values (e.g.\ $-1, 3, 5 \rightarrow 0, 0.67, 1$)
+  \end{enumerate}
+  \item Second run: only 500 episodes (simple map); max steps 800; number of simulations 400
+  \item Checkpointing and logging added
+  \item Result: trained policy used directly (no search) against a random agent: 60\% wins, 26\% draws, 14\% losses
+  \item With search enabled: 78\% wins, 20\% draws, 2\% losses
+  \item Observation: predicted probabilities $P$ from the network still diverge a bit from the simulated counts $\pi$; training the $P$ network for more steps per episode or similar can potentially help
 \end{itemize}
 
 \end{document}

@@ -8,6 +8,7 @@ import torch
 
 from model import ACTIONS
 from observation_builder import Team, build_observation, with_prev_action
+from utils import MinMaxScaler
 
 TEAMS = ("blue", "red")
 C_PUCT = 1.25
@@ -31,32 +32,45 @@ def evaluate(model, x0, m0, m1):
     return torch.softmax(logits, -1).cpu().numpy(), values[0].item()
 
 
-def compute_action(p, mask, w, n, c=C_PUCT):
+def compute_action(p, mask, w, n, scaler, c=C_PUCT):
     """PUCT action: argmax over valid actions of Q + U.
     p: (5,) prior of the acting agent. mask: (5,), 1 for valid actions.
-    w, n: (5,) W and N of this agent's actions at the node.
+    w, n: (5,) W and N of this agent's actions at the node. scaler: the team's MinMaxScaler.
     """
-    # Q = W / N; 0 where N = 0.
+    # Q = W / N, rescaled by the scaler; 0 where N = 0 (also after rescaling, as in MuZero).
     q = np.divide(w, n, out=np.zeros_like(w), where=n > 0)
+    q = np.where(n > 0, scaler.normalize(q), 0)
     u = c * p * np.sqrt(n.sum()) / (1 + n)
     s = np.where(mask, q + u, -np.inf)
     # Argmax with random tie-breaking.
     return int(np.random.choice(np.flatnonzero(s == s.max())))
 
 
-def run_simulations(model, env, obs, masks, total_food, max_time, num_simulations=800):
+def random_actions(masks, teams):
+    """Uniformly random legal actions for the agents of the teams not in teams."""
+    return {a: int(np.random.choice(np.flatnonzero(m))) for a, m in masks.items() if a.rsplit("_", 1)[0] not in teams}
+
+
+def run_simulations(model, env, obs, masks, total_food, max_time, num_simulations=800, teams=TEAMS, gamma=1.0,
+                    normalize_q=False):
     """model: the network (model.Net). env: a copy of the environment at the current state.
     obs: current builder (transformed) observations from build_observation (or build_initial_observation
-    at the role step), not the env's, keyed by agent.
+    at the role step), not the env's, keyed by agent; only the agents of teams are needed.
     masks: current action masks, keyed by agent. total_food, max_time: as in build_observation.
     num_simulations: number of simulations to run.
+    teams: the teams that search. The other team plays uniformly random legal actions, in the simulations and
+    in the returned joint action; the network never sees its observations.
+    gamma: discount per step (joint move): a value or reward d steps below a node counts gamma^d there.
+    normalize_q: rescale Q to [0, 1] in PUCT by the smallest and largest Q in the team's tree (MinMaxScaler).
     """
     # One graph per team; a node is the team's agent 0 builder observation.
     # W, N keyed by key(observation): a 5 x 5 array over joint actions (a0, a1); missing nodes are all 0.
-    W = {t: defaultdict(lambda: np.zeros((ACTIONS, ACTIONS))) for t in TEAMS}
-    N = {t: defaultdict(lambda: np.zeros((ACTIONS, ACTIONS))) for t in TEAMS}
+    W = {t: defaultdict(lambda: np.zeros((ACTIONS, ACTIONS))) for t in teams}
+    N = {t: defaultdict(lambda: np.zeros((ACTIONS, ACTIONS))) for t in teams}
     # Cache per node: (P, value) from evaluate, computed once when the node is added.
-    cache = {t: {} for t in TEAMS}
+    cache = {t: {} for t in teams}
+    # Per team; only updated with normalize_q, otherwise it leaves Q unchanged.
+    scaler = {t: MinMaxScaler() for t in teams}
 
     def add(t, x0, m):
         """Adds a team's node (if new) and returns its cached (P, value)."""
@@ -66,54 +80,59 @@ def run_simulations(model, env, obs, masks, total_food, max_time, num_simulation
             cache[t][k] = evaluate(model, x0, m[f"{t}_0"], m[f"{t}_1"])
         return cache[t][k]
 
-    # The root starts in both graphs.
-    for t in TEAMS:
+    # The root starts in every searching team's graph.
+    for t in teams:
         add(t, obs[f"{t}_0"], masks)
 
     for _ in range(num_simulations):
         sim_env = copy.deepcopy(env)
-        x, m = {t: obs[f"{t}_0"] for t in TEAMS}, masks
-        # (team, node key, a0, a1) visited in this simulation, for the backup.
+        x, m = {t: obs[f"{t}_0"] for t in teams}, masks
+        # (step, team, node key, a0, a1) visited in this simulation, for the backup.
         path = []
-        done = False
-        # Descend while the current node is in both graphs (membership checked on N: no defaultdict insert).
-        while not done and all(key(x[t]) in N[t] for t in TEAMS):
-            actions = {}
-            for t in TEAMS:
+        done, depth = False, 0
+        # Descend while the current node is in every graph (membership checked on N: no defaultdict insert).
+        while not done and all(key(x[t]) in N[t] for t in teams):
+            actions = random_actions(m, teams)
+            for t in teams:
                 k = key(x[t])
                 p, _ = cache[t][k]
                 # Agent 0: prior P(a0); W, N of a0 summed over a1.
-                a0 = compute_action(p[0], m[f"{t}_0"], W[t][k].sum(1), N[t][k].sum(1))
+                a0 = compute_action(p[0], m[f"{t}_0"], W[t][k].sum(1), N[t][k].sum(1), scaler[t])
                 # Agent 1: prior P(a1 | a0); W, N of row a0.
-                a1 = compute_action(p[1 + a0], m[f"{t}_1"], W[t][k][a0], N[t][k][a0])
+                a1 = compute_action(p[1 + a0], m[f"{t}_1"], W[t][k][a0], N[t][k][a0], scaler[t])
                 actions[f"{t}_0"], actions[f"{t}_1"] = a0, a1
-                path.append((t, k, a0, a1))
+                path.append((depth, t, k, a0, a1))
+            depth += 1
             # Joint action through the env, then the new builder observations of each team's agent 0.
             env_obs, rewards, terms, truncs, infos = sim_env.step(actions)
             done = any(terms.values()) or any(truncs.values())
             if not done:
                 x = {t: build_observation(env_obs[f"{t}_0"], Team[t.upper()], total_food, max_time)
-                     for t in TEAMS}
+                     for t in teams}
                 m = {a: infos[a]["action_mask"] for a in infos}
 
-        # Value v from blue's view: the game result if over (end_reward_only), else the network's value of
-        # blue agent 0's observation. Red's value is -v.
+        # Value v from blue's view, at the last step's node: the game result if over (end_reward_only), else
+        # gamma times the network's value of the new node, one step below. Red's value is -v.
         if done:
             v = rewards["blue_0"]
         else:
-            # Add the new node to both graphs (kept as is if a team already has it).
-            _, v = add("blue", x["blue"], m)
-            add("red", x["red"], m)
-        # Backup: update W with v (blue) or -v (red), and N, along the path.
-        for t, k, a0, a1 in path:
-            W[t][k][a0, a1] += v if t == "blue" else -v
+            # Add the new node to every graph (kept as is if a team already has it).
+            values = {t: add(t, x[t], m)[1] for t in teams}
+            v = gamma * (values["blue"] if "blue" in values else -values["red"])
+        # Backup: update W with v (blue) or -v (red), discounted by gamma per step above the last, and N.
+        for d, t, k, a0, a1 in path:
+            u = gamma ** (depth - 1 - d) * v
+            W[t][k][a0, a1] += u if t == "blue" else -u
             N[t][k][a0, a1] += 1
+            if normalize_q:  # The two Q values PUCT reads here: agent 0's (a0, over a1) and (a0, a1).
+                scaler[t].update(W[t][k][a0].sum() / N[t][k][a0].sum(), W[t][k][a0, a1] / N[t][k][a0, a1])
 
     # Root outputs. pi: root visit counts as a distribution (counts sum to num_simulations).
-    # P: network policy after masking. V: network value of blue agent 0's observation.
-    # actions: joint action; a0 sampled from agent 0's pi, a1 from agent 1's pi given a0.
-    pi, P, actions = {}, {}, {}
-    for t in TEAMS:
+    # P: network policy after masking. V: network value of the root, blue's view.
+    # actions: joint action; a0 sampled from agent 0's pi, a1 from agent 1's pi given a0; random for the
+    # other team.
+    pi, P, actions = {}, {}, random_actions(masks, teams)
+    for t in teams:
         k = key(obs[f"{t}_0"])
         n, (p, _) = N[t][k], cache[t][k]
         # Agent 0: visits over a0, summed over a1.
@@ -124,5 +143,7 @@ def run_simulations(model, env, obs, masks, total_food, max_time, num_simulation
         a1 = int(np.random.choice(ACTIONS, p=pi[f"{t}_1"]))
         actions[f"{t}_0"], actions[f"{t}_1"] = a0, a1
         P[f"{t}_0"], P[f"{t}_1"] = p[0], p[1 + a0]
-    V = cache["blue"][key(obs["blue_0"])][1]
+
+    # For consistency, value is taken as value of blue; red is assumed to be negative of it. If blue is not being trained on, need to take value from red instead
+    V = cache["blue"][key(obs["blue_0"])][1] if "blue" in teams else -cache["red"][key(obs["red_0"])][1]
     return pi, P, V, actions
