@@ -90,6 +90,7 @@ class TrainLogger:
         self.text.info(f"== episodes {recent[0]['episode']}-{recent[-1]['episode']}: blue win {np.mean(z > 0):.0%} "
                        f"draw {np.mean(z == 0):.0%} loss {np.mean(z < 0):.0%}, score {mean('score'):+.1f}, "
                        f"steps {mean('steps'):.0f}, H(pi) {mean('H_pi'):.2f}, H(P) {mean('H_P'):.2f}, "
+                       f"KL(pi|P) {mean('KL'):.3f}, "
                        f"|V| {mean('V_abs'):.2f}, V*z {mean('V_z'):+.2f}, value loss {mean('value'):.4f}, "
                        f"policy loss {mean('policy'):.3f}, {recent[-1]['hours']:.2f}h")
 

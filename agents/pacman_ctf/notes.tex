@@ -162,4 +162,38 @@
   \item Observation: predicted probabilities $P$ from the network still diverge a bit from the simulated counts $\pi$; training the $P$ network for more steps per episode or similar can potentially help
 \end{itemize}
 
+\bigskip\hrule
+
+\datehead{9 December 2026}
+
+\begin{itemize}
+  \item Resumed the second run from episode 500 for 1245 more episodes
+  \item Training frequency increased: 25 $\rightarrow$ 100 gradient steps per episode
+  \item $\mathrm{KL}(\pi \,\Vert\, P)$ added as a metric
+  \item Observation: KL fell from 0.21 to 0.07; $H(P)$ now tracks $H(\pi)$ (1.22 vs 1.15); the policy head now fits the search targets
+\end{itemize}
+
+\begin{center}
+\begin{tabular}{lccccc}
+  \hline
+  Episode & Search & Win (\%) & Draw (\%) & Loss (\%) & Margin \\
+  \hline
+  500 & no & 60.0 & 26.2 & 13.8 & $+2.23$ \\
+  1000 & no & 85.0 & 10.0 & 5.0 & $+2.62$ \\
+  1500 & no & 87.5 & 5.0 & 7.5 & $+2.21$ \\
+  1745 & no & \textbf{96.2} & 2.5 & 1.2 & $+3.81$ \\
+  \hline
+  500 & yes & 77.5 & 20.0 & 2.5 & $+2.80$ \\
+  1745 & yes & 90.0 & 7.5 & 2.5 & $+2.25$ \\
+  \hline
+\end{tabular}
+
+\smallskip
+{\small Vs random red; no search: 80 games, search (400 simulations): 40 games.}
+\end{center}
+
+\begin{itemize}
+  \item Search now worse than the raw policy; potential reason: min-max $Q$ scaling amplifies noise from red's random moves
+\end{itemize}
+
 \end{document}
