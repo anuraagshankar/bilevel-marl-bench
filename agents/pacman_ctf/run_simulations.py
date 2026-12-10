@@ -82,7 +82,8 @@ def opponent_actions(opponent, x, masks, teams, cache=None):
 
 def run_simulations(model, env, obs, masks, total_food, max_time, num_simulations=800, teams=TEAMS, gamma=1.0,
                     normalize_q=False, opponent=None):
-    """model: the network (model.Net). env: a copy of the environment at the current state.
+    """model: the network (model.Net), or one per searching team: {team: network}; then each team's tree uses its
+    own network's priors and values. env: a copy of the environment at the current state.
     obs: current builder (transformed) observations from build_observation (or build_initial_observation
     at the role step), not the env's, keyed by agent; only the agents of teams are needed.
     masks: current action masks, keyed by agent. total_food, max_time: as in build_observation.
@@ -100,6 +101,7 @@ def run_simulations(model, env, obs, masks, total_food, max_time, num_simulation
     N = {t: defaultdict(lambda: np.zeros((ACTIONS, ACTIONS))) for t in teams}
     # Cache per node: (P, value) from evaluate, computed once when the node is added.
     cache = {t: {} for t in teams}
+    nets = model if isinstance(model, dict) else {t: model for t in teams}
     # Per team; only updated with normalize_q, otherwise it leaves Q unchanged.
     scaler = {t: MinMaxScaler() for t in teams}
     # Teams whose builder observations are tracked: the searching teams, and the opponent's if it is a network.
@@ -112,7 +114,7 @@ def run_simulations(model, env, obs, masks, total_food, max_time, num_simulation
         k = key(x0)
         if k not in N[t]:
             W[t][k], N[t][k] = np.zeros((ACTIONS, ACTIONS)), np.zeros((ACTIONS, ACTIONS))
-            cache[t][k] = evaluate(model, x0, m[f"{t}_0"], m[f"{t}_1"])
+            cache[t][k] = evaluate(nets[t], x0, m[f"{t}_0"], m[f"{t}_1"])
         return cache[t][k]
 
     # The root starts in every searching team's graph.
@@ -146,24 +148,29 @@ def run_simulations(model, env, obs, masks, total_food, max_time, num_simulation
                      for t in observed}
                 m = {a: infos[a]["action_mask"] for a in infos}
 
-        # Value v from blue's view, at the last step's node: the game result if over (end_reward_only), else
-        # gamma times the network's value of the new node, one step below. Red's value is -v.
+        # Value v[t] from each team's view, at the last step's node: the game result if over (end_reward_only),
+        # else gamma times the network's value of the new node, one step below. One network: blue's value for both
+        # trees (red's is -blue's); one network per team: each tree its own network's value.
+        sign = {"blue": 1, "red": -1}
         if done:
-            v = rewards["blue_0"]
+            v = {t: sign[t] * rewards["blue_0"] for t in teams}
         else:
             # Add the new node to every graph (kept as is if a team already has it).
             values = {t: add(t, x[t], m)[1] for t in teams}
-            v = gamma * (values["blue"] if "blue" in values else -values["red"])
-        # Backup: update W with v (blue) or -v (red), discounted by gamma per step above the last, and N.
+            if isinstance(model, dict):
+                v = {t: gamma * values[t] for t in teams}
+            else:
+                blue = values["blue"] if "blue" in values else -values["red"]
+                v = {t: gamma * (sign[t] * blue) for t in teams}
+        # Backup: update W with the team's v, discounted by gamma per step above the last, and N.
         for d, t, k, a0, a1 in path:
-            u = gamma ** (depth - 1 - d) * v
-            W[t][k][a0, a1] += u if t == "blue" else -u
+            W[t][k][a0, a1] += gamma ** (depth - 1 - d) * v[t]
             N[t][k][a0, a1] += 1
             if normalize_q:  # The two Q values PUCT reads here: agent 0's (a0, over a1) and (a0, a1).
                 scaler[t].update(W[t][k][a0].sum() / N[t][k][a0].sum(), W[t][k][a0, a1] / N[t][k][a0, a1])
 
     # Root outputs. pi: root visit counts as a distribution (counts sum to num_simulations).
-    # P: network policy after masking. V: network value of the root, blue's view.
+    # P: network policy after masking. V: network value of the root, blue's view, from the first team's network.
     # actions: joint action; a0 sampled from agent 0's pi, a1 from agent 1's pi given a0; the opponent's (random
     # or the frozen network's policy) for the other team.
     root = {t: obs[f"{t}_0"] for t in observed}
@@ -180,6 +187,8 @@ def run_simulations(model, env, obs, masks, total_food, max_time, num_simulation
         actions[f"{t}_0"], actions[f"{t}_1"] = a0, a1
         P[f"{t}_0"], P[f"{t}_1"] = p[0], p[1 + a0]
 
-    # For consistency, value is taken as value of blue; red is assumed to be negative of it. If blue is not being trained on, need to take value from red instead
-    V = cache["blue"][key(obs["blue_0"])][1] if "blue" in teams else -cache["red"][key(obs["red_0"])][1]
+    # From the first team's network (the trained one when the other team searches with a frozen network); red's
+    # value is the negative of blue's.
+    t = teams[0]
+    V = sign[t] * cache[t][key(obs[f"{t}_0"])][1]
     return pi, P, V, actions

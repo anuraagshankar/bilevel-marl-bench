@@ -8,11 +8,14 @@ from observation_builder import Team, build_initial_observation, build_observati
 from run_simulations import TEAMS, run_simulations
 
 
-def run_episode(model, env, num_simulations=800, teams=TEAMS, gamma=1.0, normalize_q=False, opponent=None):
+def run_episode(model, env, num_simulations=800, teams=TEAMS, gamma=1.0, normalize_q=False, opponent=None,
+                opponent_search=False):
     """model: the network (model.Net). env: BilevelEnvWrapper over pacman_ctf with end_reward_only.
     teams: the teams that search (see run_simulations); the other team plays random legal actions.
     gamma: discount per step. normalize_q: MuZero-style Q rescaling in the search (run_simulations).
-    opponent: None, or a frozen network that plays the other team with its policy alone (run_simulations).
+    opponent: None, or a frozen network that plays the other team with its policy alone (run_simulations); with
+    opponent_search, it searches too (its own tree, priors and values), in the same simulations. Either way only
+    teams' steps are in the experience.
     Returns the experience: one dict per step (the first is the role choice) with, keyed by agent,
     the network input x, pi and P (searching teams' agents only), mask, and z (the agent's game result:
     +1 win, -1 loss, 0 tie, times gamma^k at the step k steps before the end); and V (network value,
@@ -31,6 +34,11 @@ def run_episode(model, env, num_simulations=800, teams=TEAMS, gamma=1.0, normali
     z = {a: 0 for a in env.possible_agents}
     # The opponent network's team, whose observations it needs (never trained on, so not in the experience).
     others = tuple(t for t in TEAMS if t not in teams) if opponent is not None else ()
+    if others and opponent_search:  # Both teams search, each with its network; the trained team first (V's).
+        search = dict(model=({t: model for t in teams} | {t: opponent for t in others}), teams=teams + others,
+                      opponent=None)
+    else:
+        search = dict(model=model, teams=teams, opponent=opponent)
     choosing, done = True, False
     while not done:
         # Role step: initial observation; afterwards the env observation carries the roles.
@@ -40,9 +48,12 @@ def run_episode(model, env, num_simulations=800, teams=TEAMS, gamma=1.0, normali
             builder = lambda t: build_observation(obs[f"{t}_0"], Team[t.upper()], total_food, max_time)
         x = {f"{t}_0": builder(t) for t in teams}
         masks = {a: infos[a]["action_mask"] for a in env.agents}
-        pi, P, V, actions = run_simulations(model, env, x | {f"{t}_0": builder(t) for t in others}, masks,
-                                            total_food, max_time, num_simulations, teams, gamma, normalize_q,
-                                            opponent)
+        pi, P, V, actions = run_simulations(search["model"], env, x | {f"{t}_0": builder(t) for t in others}, masks,
+                                            total_food, max_time, num_simulations, search["teams"], gamma,
+                                            normalize_q, search["opponent"])
+        # Only the trained teams' targets (the searching opponent's are dropped).
+        pi = {a: p for a, p in pi.items() if a.rsplit("_", 1)[0] in teams}
+        P = {a: p for a, p in P.items() if a.rsplit("_", 1)[0] in teams}
         # Agent 1's input: agent 0's observation with the previous action channels set to the played a0.
         for t in teams:
             x[f"{t}_1"] = with_prev_action(x[f"{t}_0"], actions[f"{t}_0"])

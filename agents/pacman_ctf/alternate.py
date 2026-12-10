@@ -1,5 +1,5 @@
-"""Alternating training: one team searches and learns against the other team frozen (its network policy alone, no
-search, never trained), then the roles swap. Each team has its own network; a phase starts the training team from
+"""Alternating training: one team searches and learns against the other team frozen (searching with its frozen
+network, or with --no-opponent-search its network policy alone; never trained), then the roles swap. Each team has its own network; a phase starts the training team from
 its latest weights and freezes the other team at its latest weights. Each phase is a train.py run with a generated
 config (the other settings from mcts_config.yaml), in one folder for the whole alternation.
 
@@ -49,6 +49,7 @@ def main():
     parser.add_argument("--max-episodes", type=int, default=300, help="hard cap per phase")
     parser.add_argument("--first", choices=["blue", "red"], default="blue", help="team trained in phase 1")
     parser.add_argument("--games", type=int, default=160, help="evaluation games after each phase")
+    parser.add_argument("--no-opponent-search", action="store_true", help="the frozen team plays its policy alone")
     args = parser.parse_args()
 
     base = load_yaml(HERE / "mcts_config.yaml")
@@ -63,7 +64,7 @@ def main():
     for phase in range(1, args.phases + 1):
         other = "red" if team == "blue" else "blue"
         config = copy.deepcopy(base)
-        config["search"].update(teams=[team], opponent=weights[other])
+        config["search"].update(teams=[team], opponent=weights[other], opponent_search=not args.no_opponent_search)
         config["training"].update(episodes=args.max_episodes, init=weights[team], stop=stop)
         config["checkpoints"]["dir"] = str(root.relative_to(HERE))
         path = root / f"phase_{phase}_{team}.yaml"

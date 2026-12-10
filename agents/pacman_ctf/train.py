@@ -89,7 +89,8 @@ def init_worker(lock, config, live):
         env = BilevelEnvWrapper(make("pacman_ctf", map_name=config["game"]["maps"][0], end_reward_only=True,
                                      max_steps=8))
         # Warm-up: compiles the GPU kernels.
-        run_episode(_model, env, 5, tuple(search["teams"]), search["gamma"], search["normalize_q"], _opponent)
+        run_episode(_model, env, 5, tuple(search["teams"]), search["gamma"], search["normalize_q"], _opponent,
+                    search.get("opponent_search", False))
 
 
 def play(_):
@@ -105,7 +106,7 @@ def play(_):
     env = BilevelEnvWrapper(make("pacman_ctf", map_name=map_name, end_reward_only=True, max_steps=game["max_steps"]))
     start = time.time()
     experience = run_episode(_model, env, search["simulations"], tuple(search["teams"]), search["gamma"],
-                             search["normalize_q"], _opponent)  # Sets eval mode.
+                             search["normalize_q"], _opponent, search.get("opponent_search", False))  # Eval mode.
     stats = episode_stats(experience, env) | {"map": map_name, "secs": round(time.time() - start, 1)}
     return to_samples(experience), stats
 
