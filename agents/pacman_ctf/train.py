@@ -25,11 +25,12 @@ from run_episode import run_episode
 from utils import TrainLogger, load_checkpoint, load_yaml, prepare_run, save
 
 # Parameters: see mcts_config.yaml.
-CONFIG_PATH = Path(__file__).parent / "mcts_config.yaml"
+HERE = Path(__file__).parent
+CONFIG_PATH = Path(os.environ.get("MCTS_CONFIG", HERE / "mcts_config.yaml"))  # MCTS_CONFIG: another config file.
 CONFIG = load_yaml(CONFIG_PATH)
 GAME, SEARCH, TRAINING = CONFIG["game"], CONFIG["search"], CONFIG["training"]
 DEVICE = TRAINING["device"] if TRAINING["device"] != "auto" else "mps" if torch.backends.mps.is_available() else "cpu"
-CHECKPOINTS = Path(__file__).parent / CONFIG["checkpoints"]["dir"]  # Each run gets a dated folder in it.
+CHECKPOINTS = HERE / CONFIG["checkpoints"]["dir"]  # Each run gets a dated folder in it.
 
 
 def to_samples(experience):
@@ -51,20 +52,31 @@ def loss_fn(model, batch):
     return value + policy + l2, value, policy
 
 
+def load_frozen(path, device=DEVICE):
+    """The network saved at path (relative to this folder), in eval mode on device; None if path is None."""
+    if path is None:
+        return None
+    model = Net().to(device)
+    model.load_state_dict(torch.load(HERE / path, map_location=device))
+    return model.eval()
+
+
 def init_worker(lock, config, live):
     """Worker setup. The config is passed in: spawned workers re-import this module, which reads the config file,
     not the values the main process may have changed. live: the run's published weights."""
-    global _model, _version, _config, _live
+    global _model, _opponent, _version, _config, _live
     torch.set_num_threads(1)
     _config, _version, _live = config, None, live
     search = config["search"]
     # One worker at a time: concurrent MPS init can deadlock on the Metal shader cache's file lock.
     with lock:
         _model = Net().to(DEVICE)
+        # Frozen: loaded once, never updated.
+        _opponent = load_frozen(search.get("opponent"), config["parallel"].get("opponent_device", DEVICE))
         env = BilevelEnvWrapper(make("pacman_ctf", map_name=config["game"]["maps"][0], end_reward_only=True,
                                      max_steps=8))
         # Warm-up: compiles the GPU kernels.
-        run_episode(_model, env, 5, tuple(search["teams"]), search["gamma"], search["normalize_q"])
+        run_episode(_model, env, 5, tuple(search["teams"]), search["gamma"], search["normalize_q"], _opponent)
 
 
 def play(_):
@@ -80,7 +92,7 @@ def play(_):
     env = BilevelEnvWrapper(make("pacman_ctf", map_name=map_name, end_reward_only=True, max_steps=game["max_steps"]))
     start = time.time()
     experience = run_episode(_model, env, search["simulations"], tuple(search["teams"]), search["gamma"],
-                             search["normalize_q"])  # Sets eval mode.
+                             search["normalize_q"], _opponent)  # Sets eval mode.
     stats = episode_stats(experience, env) | {"map": map_name, "secs": round(time.time() - start, 1)}
     return to_samples(experience), stats
 
@@ -97,7 +109,9 @@ def train(resume=None, hours=CONFIG["parallel"]["hours"]):
     opt = torch.optim.SGD(model.parameters(), lr=TRAINING["lr"], momentum=TRAINING["momentum"])
     first = load_checkpoint(resume, model, opt, DEVICE) if resume else 0
     if not resume:
-        save(model.state_dict(), run / "episode_0.pt")  # Untrained baseline for evaluation.
+        if TRAINING.get("init"):  # Starting weights; the optimizer starts fresh.
+            model.load_state_dict(torch.load(HERE / TRAINING["init"], map_location=DEVICE))
+        save(model.state_dict(), run / "episode_0.pt")  # Starting weights, a baseline for evaluation.
     save(model.state_dict(), live)
     buffer = deque(maxlen=TRAINING["buffer"])
     batch = TRAINING["batch"]

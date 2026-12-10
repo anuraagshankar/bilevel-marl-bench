@@ -3,7 +3,7 @@
 import torch
 from torch import nn
 
-CHANNELS, HEIGHT, WIDTH = 43, 26, 46
+CHANNELS, HEIGHT, WIDTH = 43, 8, 20  # The open map only (26, 46 fits every preset).
 FILTERS, BLOCKS, ACTIONS = 64, 6, 5
 
 

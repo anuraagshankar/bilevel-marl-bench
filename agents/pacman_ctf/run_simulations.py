@@ -51,8 +51,37 @@ def random_actions(masks, teams):
     return {a: int(np.random.choice(np.flatnonzero(m))) for a, m in masks.items() if a.rsplit("_", 1)[0] not in teams}
 
 
+def sample(p):
+    """An action drawn from p (renormalized: float32 softmax output may not sum to exactly 1)."""
+    p = np.asarray(p, dtype=np.float64)
+    return int(np.random.choice(len(p), p=p / p.sum()))
+
+
+def opponent_actions(opponent, x, masks, teams, cache=None):
+    """Actions of the teams not in teams. opponent None: uniformly random legal moves. Otherwise a frozen network
+    (model.Net) whose policy alone plays them (no search): a0 sampled from P(a0), a1 from P(a1 | a0).
+    x: builder observations of those teams' agent 0, keyed by team (only needed with opponent).
+    cache: optional dict of the opponent's P by observation key, reused across calls.
+    """
+    if opponent is None:
+        return random_actions(masks, teams)
+    actions = {}
+    for t in TEAMS:
+        if t in teams:
+            continue
+        k = key(x[t])
+        p = cache.get(k) if cache is not None else None
+        if p is None:
+            p = evaluate(opponent, x[t], masks[f"{t}_0"], masks[f"{t}_1"])[0]
+            if cache is not None:
+                cache[k] = p
+        actions[f"{t}_0"] = a0 = sample(p[0])
+        actions[f"{t}_1"] = sample(p[1 + a0])
+    return actions
+
+
 def run_simulations(model, env, obs, masks, total_food, max_time, num_simulations=800, teams=TEAMS, gamma=1.0,
-                    normalize_q=False):
+                    normalize_q=False, opponent=None):
     """model: the network (model.Net). env: a copy of the environment at the current state.
     obs: current builder (transformed) observations from build_observation (or build_initial_observation
     at the role step), not the env's, keyed by agent; only the agents of teams are needed.
@@ -60,6 +89,8 @@ def run_simulations(model, env, obs, masks, total_food, max_time, num_simulation
     num_simulations: number of simulations to run.
     teams: the teams that search. The other team plays uniformly random legal actions, in the simulations and
     in the returned joint action; the network never sees its observations.
+    opponent: None (random, as above), or a frozen network (model.Net) that plays the other team with its policy
+    alone, in the simulations and in the returned joint action; obs then also holds that team's agent 0.
     gamma: discount per step (joint move): a value or reward d steps below a node counts gamma^d there.
     normalize_q: rescale Q to [0, 1] in PUCT by the smallest and largest Q in the team's tree (MinMaxScaler).
     """
@@ -71,6 +102,10 @@ def run_simulations(model, env, obs, masks, total_food, max_time, num_simulation
     cache = {t: {} for t in teams}
     # Per team; only updated with normalize_q, otherwise it leaves Q unchanged.
     scaler = {t: MinMaxScaler() for t in teams}
+    # Teams whose builder observations are tracked: the searching teams, and the opponent's if it is a network.
+    observed = TEAMS if opponent is not None else teams
+    # The opponent network's P by observation key, shared by all simulations of this move.
+    opponent_cache = {}
 
     def add(t, x0, m):
         """Adds a team's node (if new) and returns its cached (P, value)."""
@@ -86,13 +121,13 @@ def run_simulations(model, env, obs, masks, total_food, max_time, num_simulation
 
     for _ in range(num_simulations):
         sim_env = copy.deepcopy(env)
-        x, m = {t: obs[f"{t}_0"] for t in teams}, masks
+        x, m = {t: obs[f"{t}_0"] for t in observed}, masks
         # (step, team, node key, a0, a1) visited in this simulation, for the backup.
         path = []
         done, depth = False, 0
         # Descend while the current node is in every graph (membership checked on N: no defaultdict insert).
         while not done and all(key(x[t]) in N[t] for t in teams):
-            actions = random_actions(m, teams)
+            actions = opponent_actions(opponent, x, m, teams, opponent_cache)
             for t in teams:
                 k = key(x[t])
                 p, _ = cache[t][k]
@@ -108,7 +143,7 @@ def run_simulations(model, env, obs, masks, total_food, max_time, num_simulation
             done = any(terms.values()) or any(truncs.values())
             if not done:
                 x = {t: build_observation(env_obs[f"{t}_0"], Team[t.upper()], total_food, max_time)
-                     for t in teams}
+                     for t in observed}
                 m = {a: infos[a]["action_mask"] for a in infos}
 
         # Value v from blue's view, at the last step's node: the game result if over (end_reward_only), else
@@ -129,9 +164,10 @@ def run_simulations(model, env, obs, masks, total_food, max_time, num_simulation
 
     # Root outputs. pi: root visit counts as a distribution (counts sum to num_simulations).
     # P: network policy after masking. V: network value of the root, blue's view.
-    # actions: joint action; a0 sampled from agent 0's pi, a1 from agent 1's pi given a0; random for the
-    # other team.
-    pi, P, actions = {}, {}, random_actions(masks, teams)
+    # actions: joint action; a0 sampled from agent 0's pi, a1 from agent 1's pi given a0; the opponent's (random
+    # or the frozen network's policy) for the other team.
+    root = {t: obs[f"{t}_0"] for t in observed}
+    pi, P, actions = {}, {}, opponent_actions(opponent, root, masks, teams, opponent_cache)
     for t in teams:
         k = key(obs[f"{t}_0"])
         n, (p, _) = N[t][k], cache[t][k]

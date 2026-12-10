@@ -1,20 +1,24 @@
 # MCTS self-play training for Pacman CTF, read by train.py.
 
 game:
-  maps: [random]          # Preset map names or "random" (a new map each episode); one is picked per episode.
+  maps: [open]            # Preset map names or "random" (a new map each episode); one is picked per episode.
   max_steps: 800          # Total moves over the 4 agents: 200 per agent (env default 1200).
 
 search:
   simulations: 400        # Per move (notes: 800).
-  teams: [blue]           # Teams that search and learn; the other plays uniformly random legal moves.
+  teams: [blue, red]      # Teams that search and learn; the other team is played by the opponent.
+  opponent: null          # Frozen network for the other team (its policy alone, no
+                          # search; never trained), relative to this folder. null: uniformly random legal moves.
   gamma: 0.99             # Discount per step (joint move): an earlier win is worth more.
   normalize_q: true       # Rescale Q to [0, 1] in the search (MuZero), so small Q gaps still steer visits.
 
 training:
   episodes: 500
+  init: checkpoints/2026-12-09-12-32-39/episode_50.pt  # Starting weights of a new run, relative to this folder (not
+                          # used on --resume). null: random initialization.
   buffer: 20000           # Samples kept.
   batch: 64               # Minibatch size.
-  train_steps: 25         # Gradient steps per episode.
+  train_steps: 100        # Gradient steps per episode.
   lr: 0.01
   momentum: 0.9
   c: 1.0e-4               # L2 regularization.
@@ -22,6 +26,8 @@ training:
 
 parallel:
   workers: 24             # Self-play processes.
+  opponent_device: cpu    # The frozen opponent's device in the workers: its batches are small, and the CPU beats
+                          # waiting for the GPU shared by all workers (~30% more episodes/h than mps).
   hours: 12               # Time budget: no new episodes after this; final.pt is saved.
 
 checkpoints:

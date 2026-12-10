@@ -16,12 +16,15 @@ def kl(pi, P):
 
 
 def episode_stats(experience, env):
-    """Result, length, search and network entropies, value vs result."""
-    z = int(experience[-1]["z"]["blue_0"])  # Blue's result: the last step's z is undiscounted.
+    """Result, length, search and network entropies, value vs result. From the view of the first searching team
+    (blue in self-play)."""
     agents0 = [a for a in experience[0]["pi"] if a.endswith("_0")]
-    V = np.array([s["V"] for s in experience])
+    team = agents0[0].rsplit("_", 1)[0]
+    sign = 1 if team == "blue" else -1  # V and the game's score are from blue's and red's view.
+    z = int(experience[-1]["z"][f"{team}_0"])  # The last step's z is undiscounted.
+    V = sign * np.array([s["V"] for s in experience])
     return {
-        "z": z, "score": -env.unwrapped.state.get_score(), "steps": len(experience),  # Score: blue's view.
+        "team": team, "z": z, "score": -sign * env.unwrapped.state.get_score(), "steps": len(experience),
         "H_pi": np.mean([entropy(s["pi"][a]) for s in experience for a in agents0]),  # Search policy.
         "H_P": np.mean([entropy(s["P"][a]) for s in experience for a in agents0]),  # Network policy.
         "KL": np.mean([kl(s["pi"][a], s["P"][a]) for s in experience for a in agents0]),  # Policy fit.
