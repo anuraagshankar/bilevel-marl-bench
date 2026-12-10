@@ -3,7 +3,11 @@ search, never trained), then the roles swap. Each team has its own network; a ph
 its latest weights and freezes the other team at its latest weights. Each phase is a train.py run with a generated
 config (the other settings from mcts_config.yaml), in one folder for the whole alternation.
 
-    python alternate.py checkpoints/<run>/<weights>.pt [--phases 6] [--episodes 150] [--first blue] [--games 160]
+    python alternate.py checkpoints/<run>/<weights>.pt [--phases 6] [--first blue] [--games 160]
+        [--window 30] [--win 0.7] [--after 150] [--floor 0.5] [--max-episodes 300]
+
+A phase ends (train.py's training.stop) once the training team wins `win` of its last `window` training games (with
+search, against the frozen team); or past `after` episodes once it wins at least `floor`; or at `max-episodes`.
 
 After each phase, the trained network plays (network policy alone) the frozen one and random moves; results go to
 alternate.log in the folder.
@@ -38,7 +42,11 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("start", help="starting weights of both teams, relative to this folder")
     parser.add_argument("--phases", type=int, default=6)
-    parser.add_argument("--episodes", type=int, default=150, help="episodes per phase")
+    parser.add_argument("--window", type=int, default=30, help="episodes in the rolling win rate")
+    parser.add_argument("--win", type=float, default=0.7, help="end the phase once the win rate reaches this")
+    parser.add_argument("--after", type=int, default=150, help="past this many episodes, end the phase once...")
+    parser.add_argument("--floor", type=float, default=0.5, help="...the win rate is at least this")
+    parser.add_argument("--max-episodes", type=int, default=300, help="hard cap per phase")
     parser.add_argument("--first", choices=["blue", "red"], default="blue", help="team trained in phase 1")
     parser.add_argument("--games", type=int, default=160, help="evaluation games after each phase")
     args = parser.parse_args()
@@ -47,14 +55,16 @@ def main():
     root = HERE / base["checkpoints"]["dir"] / f"{time.strftime('%Y-%m-%d-%H-%M-%S')}-alternating"
     root.mkdir(parents=True)
     log = file_logger("alternate", root / "alternate.log", "%(asctime)s  %(message)s")
-    log.info(f"start {args.start}, {args.phases} phases of {args.episodes} episodes, {args.first} first")
+    stop = {"window": args.window, "win": args.win, "after": args.after, "floor": args.floor}
+    log.info(f"start {args.start}, {args.phases} phases, {args.first} first; stop {stop}, at most "
+             f"{args.max_episodes} episodes")
     weights = {"blue": args.start, "red": args.start}  # Latest weights per team, relative to this folder.
     team = args.first
     for phase in range(1, args.phases + 1):
         other = "red" if team == "blue" else "blue"
         config = copy.deepcopy(base)
         config["search"].update(teams=[team], opponent=weights[other])
-        config["training"].update(episodes=args.episodes, init=weights[team])
+        config["training"].update(episodes=args.max_episodes, init=weights[team], stop=stop)
         config["checkpoints"]["dir"] = str(root.relative_to(HERE))
         path = root / f"phase_{phase}_{team}.yaml"
         with open(path, "w") as f:
@@ -68,6 +78,9 @@ def main():
         (run,) = [p for p in set(root.iterdir()) - before if p.is_dir()]
         run = run.rename(root / f"phase_{phase}_{team}")
         weights[team] = str((run / "final.pt").relative_to(HERE))
+        ends = [line for line in (run / "train.log").read_text().splitlines()
+                if "early stop" in line or "time budget" in line]
+        log.info(f"phase {phase} ended: {ends[-1].split('  ', 1)[1] if ends else 'hard cap'}")
 
         for line in evaluate(path, run / "final.pt", args.games, weights[other]):
             log.info(f"phase {phase} eval: {line}")

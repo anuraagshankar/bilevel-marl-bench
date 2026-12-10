@@ -61,6 +61,19 @@ def load_frozen(path, device=DEVICE):
     return model.eval()
 
 
+def stop_reason(results, stop):
+    """Why to stop early, or None. results: the trained team's results (z) of this run's episodes so far, in order.
+    stop: the config's training.stop (window, win, after, floor), or None for no early stop."""
+    if not stop or len(results) < stop["window"]:
+        return None
+    rate = sum(z > 0 for z in results[-stop["window"]:]) / stop["window"]
+    if rate >= stop["win"]:
+        return f"win rate {rate:.0%} over the last {stop['window']} episodes reached {stop['win']:.0%}"
+    if len(results) >= stop["after"] and rate >= stop["floor"]:
+        return f"{len(results)} episodes (>= {stop['after']}) with win rate {rate:.0%} >= {stop['floor']:.0%}"
+    return None
+
+
 def init_worker(lock, config, live):
     """Worker setup. The config is passed in: spawned workers re-import this module, which reads the config file,
     not the values the main process may have changed. live: the run's published weights."""
@@ -117,7 +130,7 @@ def train(resume=None, hours=CONFIG["parallel"]["hours"]):
     batch = TRAINING["batch"]
     # Output: train.log (readable) and train_log.jsonl (stats) in the run's folder.
     logger = TrainLogger(run)
-    start, episode, recent = time.time(), first, []
+    start, episode, recent, results = time.time(), first, [], []
     logger.message(f"config: {CONFIG}")
     ctx = mp.get_context("spawn")
     with ctx.Pool(CONFIG["parallel"]["workers"], init_worker, (ctx.Lock(), CONFIG, live)) as pool:
@@ -138,6 +151,7 @@ def train(resume=None, hours=CONFIG["parallel"]["hours"]):
             stats |= {"episode": episode, "buffer": len(buffer), "hours": round((time.time() - start) / 3600, 3)}
             logger.episode(stats)
             recent.append(stats)
+            results.append(stats["z"])
             if episode % ckpt["log_every"] == 0:
                 logger.summary(recent)
                 recent = []
@@ -147,6 +161,10 @@ def train(resume=None, hours=CONFIG["parallel"]["hours"]):
                      run / "latest.pt")
             if time.time() - start > hours * 3600:
                 logger.message(f"time budget of {hours} h reached after episode {episode}")
+                break
+            reason = stop_reason(results, TRAINING.get("stop"))
+            if reason:
+                logger.message(f"early stop after episode {episode}: {reason}")
                 break
     save(model.state_dict(), run / "final.pt")
     save({"model": model.state_dict(), "opt": opt.state_dict(), "episode": episode}, run / "latest.pt")

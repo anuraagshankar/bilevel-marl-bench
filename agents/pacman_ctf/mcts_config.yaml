@@ -14,6 +14,9 @@ search:
 
 training:
   episodes: 500
+  stop: null              # Early stop on the trained team's results in training games (episodes: the hard cap):
+                          # {window: 30, win: 0.7, after: 150, floor: 0.5} stops once the win rate over the last
+                          # `window` episodes reaches `win`, or, past `after` episodes, once it is at least `floor`.
   init: checkpoints/2026-12-09-12-32-39/episode_50.pt  # Starting weights of a new run, relative to this folder (not
                           # used on --resume). null: random initialization.
   buffer: 20000           # Samples kept.
