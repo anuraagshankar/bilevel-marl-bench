@@ -79,7 +79,8 @@ class TrainLogger:
         self.stats.info(json.dumps(stats))
         losses = (f"loss {stats['loss']:.3f}, value {stats['value']:.3f}, policy {stats['policy']:.3f}"
                   if "loss" in stats else "not training yet")
-        self.text.info(f"episode {stats['episode']}: map {stats['map']}, z {stats['z']:+d} ({stats['team']}), "
+        against = f" vs {stats['opponent']}" if "opponent" in stats else ""
+        self.text.info(f"episode {stats['episode']}: map {stats['map']}, z {stats['z']:+d} ({stats['team']}{against}), "
                        f"steps {stats['steps']}, buffer {stats['buffer']}, {losses}, {stats['secs']}s, "
                        f"{stats['hours']:.2f}h")
 

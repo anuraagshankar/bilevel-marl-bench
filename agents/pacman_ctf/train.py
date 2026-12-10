@@ -61,6 +61,12 @@ def load_frozen(path, device=DEVICE):
     return model.eval()
 
 
+def load_pool(paths, device=DEVICE):
+    """Frozen opponents: (name, network) per path. paths: one path, a list of paths (a pool), or None (none)."""
+    paths = [paths] if isinstance(paths, str) else paths or []
+    return [("/".join(Path(p).parts[-2:]), load_frozen(p, device)) for p in paths]  # Name: run folder / file.
+
+
 def stop_reason(results, stop):
     """Why to stop early, or None. results: the trained team's results (z) of this run's episodes so far, in order.
     stop: the config's training.stop (window, win, after, floor), or None for no early stop."""
@@ -77,7 +83,7 @@ def stop_reason(results, stop):
 def init_worker(lock, config, live):
     """Worker setup. The config is passed in: spawned workers re-import this module, which reads the config file,
     not the values the main process may have changed. live: the run's published weights."""
-    global _model, _opponent, _version, _config, _live
+    global _model, _opponents, _version, _config, _live
     torch.set_num_threads(1)
     _config, _version, _live = config, None, live
     search = config["search"]
@@ -85,16 +91,17 @@ def init_worker(lock, config, live):
     with lock:
         _model = Net().to(DEVICE)
         # Frozen: loaded once, never updated.
-        _opponent = load_frozen(search.get("opponent"), config["parallel"].get("opponent_device", DEVICE))
+        _opponents = load_pool(search.get("opponent"), config["parallel"].get("opponent_device", DEVICE))
         env = BilevelEnvWrapper(make("pacman_ctf", map_name=config["game"]["maps"][0], end_reward_only=True,
                                      max_steps=8))
         # Warm-up: compiles the GPU kernels.
-        run_episode(_model, env, 5, tuple(search["teams"]), search["gamma"], search["normalize_q"], _opponent,
-                    search.get("opponent_search", False))
+        run_episode(_model, env, 5, tuple(search["teams"]), search["gamma"], search["normalize_q"],
+                    _opponents[0][1] if _opponents else None, search.get("opponent_search", False))
 
 
 def play(_):
-    """Worker: one self-play episode on a map from the config, with the latest published weights."""
+    """Worker: one self-play episode on a map from the config, with the latest published weights; the frozen
+    opponent (if any) drawn uniformly from the pool."""
     global _version
     version = os.stat(_live).st_mtime_ns
     if version != _version:
@@ -104,10 +111,13 @@ def play(_):
     game, search = _config["game"], _config["search"]
     map_name = random.choice(game["maps"])
     env = BilevelEnvWrapper(make("pacman_ctf", map_name=map_name, end_reward_only=True, max_steps=game["max_steps"]))
+    name, opponent = random.choice(_opponents) if _opponents else (None, None)
     start = time.time()
     experience = run_episode(_model, env, search["simulations"], tuple(search["teams"]), search["gamma"],
-                             search["normalize_q"], _opponent, search.get("opponent_search", False))  # Eval mode.
+                             search["normalize_q"], opponent, search.get("opponent_search", False))  # Eval mode.
     stats = episode_stats(experience, env) | {"map": map_name, "secs": round(time.time() - start, 1)}
+    if name:
+        stats["opponent"] = name
     return to_samples(experience), stats
 
 
