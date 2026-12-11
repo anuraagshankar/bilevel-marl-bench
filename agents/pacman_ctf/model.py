@@ -3,7 +3,7 @@
 import torch
 from torch import nn
 
-CHANNELS, HEIGHT, WIDTH = 43, 26, 46
+CHANNELS, HEIGHT, WIDTH = 43, 8, 20  # The open map's size (26, 46 fits every preset map).
 FILTERS, BLOCKS, ACTIONS = 64, 6, 5
 
 
@@ -32,7 +32,7 @@ class Net(nn.Module):
                                    nn.Linear(HEIGHT * WIDTH, 64), nn.ReLU(), nn.Linear(64, 1), nn.Tanh())
 
     def forward(self, x, mask):
-        """x: (B, 43, 26, 46). mask: (B, 5), 1 for valid actions. Returns policy logits (B, 5), value (B,)."""
+        """x: (B, CHANNELS, HEIGHT, WIDTH). mask: (B, 5), 1 for valid actions. Returns logits (B, 5), value (B,)."""
         h = self.blocks(self.stem(x))
         logits = self.policy(h).masked_fill(mask == 0, float("-inf"))
         return logits, self.value(h).squeeze(-1)

@@ -1,20 +1,25 @@
-# MCTS self-play training for Pacman CTF, read by train.py.
+# MCTS alternating training for Pacman CTF, read by train.py.
 
 game:
-  maps: [random]          # Preset map names or "random" (a new map each episode); one is picked per episode.
+  maps: [open]            # Preset map names or "random" (a new map each episode); one is picked per episode.
+                          # The network's input size (model.py) fits the open map only.
   max_steps: 800          # Total moves over the 4 agents: 200 per agent (env default 1200).
 
 search:
   simulations: 400        # Per move (notes: 800).
-  teams: [blue]           # Teams that search and learn; the other plays uniformly random legal moves.
   gamma: 0.99             # Discount per step (joint move): an earlier win is worth more.
   normalize_q: true       # Rescale Q to [0, 1] in the search (MuZero), so small Q gaps still steer visits.
+  opponent_search: true   # The frozen opponent searches with its network too; false: it samples from its policy.
 
 training:
-  episodes: 500
+  episodes: 5000
   buffer: 20000           # Samples kept.
   batch: 64               # Minibatch size.
-  train_steps: 25         # Gradient steps per episode.
+  train_steps: 100        # Gradient steps per episode.
+  phase: 500              # Episodes per phase. One network: one team learns (blue first) against frozen
+                          # checkpoints of it as the other team; then the teams swap. A multiple of save_every.
+  pool_phases: 3          # Opponents: any checkpoint from the last pool_phases phases (either team's), at random;
+                          # the untrained network in the first phase.
   lr: 0.01
   momentum: 0.9
   c: 1.0e-4               # L2 regularization.
@@ -26,6 +31,6 @@ parallel:
 
 checkpoints:
   dir: checkpoints        # Relative to this folder; gitignored. Each run gets a dated folder in it.
-  save_every: 50          # Episodes.
+  save_every: 50          # Episodes. These checkpoints are also the opponents.
   log_every: 10           # Episodes.
-  live: live.pt           # Latest weights, read by the workers before each episode.
+  live: live.pt           # Latest weights, learning team and opponents, read by the workers before each episode.

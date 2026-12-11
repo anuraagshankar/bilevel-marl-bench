@@ -79,16 +79,21 @@ class TrainLogger:
         self.stats.info(json.dumps(stats))
         losses = (f"loss {stats['loss']:.3f}, value {stats['value']:.3f}, policy {stats['policy']:.3f}"
                   if "loss" in stats else "not training yet")
-        self.text.info(f"episode {stats['episode']}: map {stats['map']}, z {stats['z']:+d} (blue), "
+        self.text.info(f"episode {stats['episode']}: {stats['team']} learns vs {stats['opponent']}, "
+                       f"map {stats['map']}, z {stats['z']:+d} (blue), "
                        f"steps {stats['steps']}, buffer {stats['buffer']}, {losses}, {stats['secs']}s, "
                        f"{stats['hours']:.2f}h")
 
     def summary(self, recent):
-        """Averages over the stats of the recent episodes."""
-        z = np.array([s["z"] for s in recent])
+        """Averages over the stats of the recent episodes. Result and score: the learning team's view."""
+        sign = np.array([1 if s["team"] == "blue" else -1 for s in recent])
+        z = sign * np.array([s["z"] for s in recent])
+        score = sign * np.array([s["score"] for s in recent])
+        team = "/".join(sorted({s["team"] for s in recent}))
         mean = lambda k: np.mean([s[k] for s in recent if k in s])
-        self.text.info(f"== episodes {recent[0]['episode']}-{recent[-1]['episode']}: blue win {np.mean(z > 0):.0%} "
-                       f"draw {np.mean(z == 0):.0%} loss {np.mean(z < 0):.0%}, score {mean('score'):+.1f}, "
+        self.text.info(f"== episodes {recent[0]['episode']}-{recent[-1]['episode']}: {team} learns, win "
+                       f"{np.mean(z > 0):.0%} draw {np.mean(z == 0):.0%} loss {np.mean(z < 0):.0%}, "
+                       f"score {score.mean():+.1f}, "
                        f"steps {mean('steps'):.0f}, H(pi) {mean('H_pi'):.2f}, H(P) {mean('H_P'):.2f}, "
                        f"KL(pi|P) {mean('KL'):.3f}, "
                        f"|V| {mean('V_abs'):.2f}, V*z {mean('V_z'):+.2f}, value loss {mean('value'):.4f}, "

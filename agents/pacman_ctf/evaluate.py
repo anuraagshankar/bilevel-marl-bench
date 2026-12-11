@@ -4,8 +4,8 @@ with --simulations, the search as in training. Games run in parallel worker proc
     python evaluate.py checkpoints/<run>/final.pt [--games 3] [--simulations 400] [--workers 24]
 
 Settings (maps, max steps, teams, discount, Q rescaling) come from the last config the checkpoint's run used. Plays
-every map, as each team that trained, --games times. Prints win/draw/loss and the mean score margin (the network's
-side) and appends them to eval_log.jsonl in the checkpoint's folder.
+every map, as each team that trained (both if alternating), --games times. Prints win/draw/loss and the mean score
+margin (the network's side) and appends them to eval_log.jsonl in the checkpoint's folder.
 """
 
 import argparse
@@ -26,14 +26,9 @@ from bilevel_marl_bench.pacman_ctf import CHANNELS
 from model import Net
 from observation_builder import Team, build_initial_observation, build_observation
 from run_episode import run_episode
-from run_simulations import evaluate, random_actions
+from run_simulations import TEAMS, evaluate, random_actions, sample
 from train import CONFIG_PATH, DEVICE
 from utils import config_copies, file_logger, load_yaml
-
-
-def sample(p):
-    p = np.asarray(p, dtype=np.float64)
-    return int(np.random.choice(len(p), p=p / p.sum()))
 
 
 def play_policy(model, env, team, max_steps):
@@ -94,7 +89,8 @@ def main():
     folder = Path(args.checkpoint).parent
     copies = config_copies(folder, CONFIG_PATH.stem)
     config = load_yaml(copies[-1] if copies else CONFIG_PATH)
-    games = [(m, t) for m in config["game"]["maps"] for t in config["search"]["teams"] for _ in range(args.games)]
+    teams = config["search"].get("teams", TEAMS)  # Alternating runs train both teams.
+    games = [(m, t) for m in config["game"]["maps"] for t in teams for _ in range(args.games)]
     tasks = [(m, t, args.simulations, config, args.seed * 100_000 + i) for i, (m, t) in enumerate(games)]
     start, per_map = time.time(), {}
     ctx = mp.get_context("spawn")

@@ -1,5 +1,6 @@
-"""Self-play training: worker processes run episodes in parallel; the main process stores the samples and fits
+"""Alternating training: worker processes run episodes in parallel; the main process stores the samples and fits
 the network with the AlphaZero loss, and publishes the new weights for the workers' next episodes.
+In phases: one team learns (blue first) while frozen checkpoints of the network play the other; then they swap.
 Parameters: mcts_config.yaml.
 
     python train.py                                         # Fresh run.
@@ -22,6 +23,7 @@ from bilevel_marl_bench.bilevel_env_wrapper import BilevelEnvWrapper
 from metrics import episode_stats
 from model import Net
 from run_episode import run_episode
+from run_simulations import TEAMS
 from utils import TrainLogger, load_checkpoint, load_yaml, prepare_run, save
 
 # Parameters: see mcts_config.yaml.
@@ -53,36 +55,56 @@ def loss_fn(model, batch):
 
 def init_worker(lock, config, live):
     """Worker setup. The config is passed in: spawned workers re-import this module, which reads the config file,
-    not the values the main process may have changed. live: the run's published weights."""
-    global _model, _version, _config, _live
+    not the values the main process may have changed. live: the run's published weights (publish)."""
+    global _model, _opponent, _opponent_path, _version, _config, _live
     torch.set_num_threads(1)
-    _config, _version, _live = config, None, live
+    _config, _version, _live, _opponent_path = config, None, live, None
     search = config["search"]
     # One worker at a time: concurrent MPS init can deadlock on the Metal shader cache's file lock.
     with lock:
-        _model = Net().to(DEVICE)
+        _model, _opponent = Net().to(DEVICE), Net().to(DEVICE)
         env = BilevelEnvWrapper(make("pacman_ctf", map_name=config["game"]["maps"][0], end_reward_only=True,
                                      max_steps=8))
         # Warm-up: compiles the GPU kernels.
-        run_episode(_model, env, 5, tuple(search["teams"]), search["gamma"], search["normalize_q"])
+        run_episode(_model, env, 5, ("blue",), search["gamma"], search["normalize_q"], _opponent,
+                    search["opponent_search"])
 
 
 def play(_):
-    """Worker: one self-play episode on a map from the config, with the latest published weights."""
-    global _version
+    """Worker: one episode on a map from the config, with the latest published weights as the learning team and
+    a random one of its opponents as the other."""
+    global _version, _team, _opponents, _opponent_path
     version = os.stat(_live).st_mtime_ns
     if version != _version:
-        _model.load_state_dict(torch.load(_live, map_location=DEVICE))
-        _version = version
+        live = torch.load(_live, map_location=DEVICE)
+        _model.load_state_dict(live["model"])
+        _team, _opponents, _version = live["team"], live["opponents"], version
+    opponent_path = random.choice(_opponents)
+    if opponent_path != _opponent_path:
+        _opponent.load_state_dict(torch.load(opponent_path, map_location=DEVICE))
+        _opponent_path = opponent_path
     # New env per episode, one per process: the game's win threshold is a module-level global set on reset.
     game, search = _config["game"], _config["search"]
     map_name = random.choice(game["maps"])
     env = BilevelEnvWrapper(make("pacman_ctf", map_name=map_name, end_reward_only=True, max_steps=game["max_steps"]))
     start = time.time()
-    experience = run_episode(_model, env, search["simulations"], tuple(search["teams"]), search["gamma"],
-                             search["normalize_q"])  # Sets eval mode.
-    stats = episode_stats(experience, env) | {"map": map_name, "secs": round(time.time() - start, 1)}
+    experience = run_episode(_model, env, search["simulations"], (_team,), search["gamma"], search["normalize_q"],
+                             _opponent, search["opponent_search"])  # Sets eval mode.
+    stats = episode_stats(experience, env) | {"team": _team, "opponent": Path(opponent_path).stem, "map": map_name,
+                                              "secs": round(time.time() - start, 1)}
     return to_samples(experience), stats
+
+
+def publish(model, run, episode):
+    """Writes the weights the workers read (live) with the phase's learning team and its opponents. Phase k (from
+    episode k * phase): blue learns if k is even, red if odd; the opponents are the network's checkpoints
+    (episode_N.pt, every save_every episodes) from the last pool_phases phases; in phase 0, the untrained one."""
+    phase = TRAINING["phase"]
+    k = episode // phase
+    opponents = [str(run / f"episode_{e}.pt") for e in range(0, k * phase + 1, CONFIG["checkpoints"]["save_every"])
+                 if e > (k - TRAINING["pool_phases"]) * phase]
+    save({"model": model.state_dict(), "team": TEAMS[k % 2], "opponents": opponents},
+         run / CONFIG["checkpoints"]["live"])
 
 
 def train(resume=None, hours=CONFIG["parallel"]["hours"]):
@@ -91,14 +113,14 @@ def train(resume=None, hours=CONFIG["parallel"]["hours"]):
     Output goes to the run's folder: a new one named by the date and time (with a copy of the config file), or
     the resumed run's."""
     ckpt = CONFIG["checkpoints"]
+    assert TRAINING["phase"] % ckpt["save_every"] == 0, "each phase must end with a checkpoint"
     run = prepare_run(CHECKPOINTS, CONFIG_PATH, CONFIG, resume)
-    live = run / ckpt["live"]
     model = Net().to(DEVICE)
     opt = torch.optim.SGD(model.parameters(), lr=TRAINING["lr"], momentum=TRAINING["momentum"])
     first = load_checkpoint(resume, model, opt, DEVICE) if resume else 0
     if not resume:
-        save(model.state_dict(), run / "episode_0.pt")  # Untrained baseline for evaluation.
-    save(model.state_dict(), live)
+        save(model.state_dict(), run / "episode_0.pt")  # Untrained: baseline for evaluation, phase 0's opponent.
+    publish(model, run, first)
     buffer = deque(maxlen=TRAINING["buffer"])
     batch = TRAINING["batch"]
     # Output: train.log (readable) and train_log.jsonl (stats) in the run's folder.
@@ -106,7 +128,7 @@ def train(resume=None, hours=CONFIG["parallel"]["hours"]):
     start, episode, recent = time.time(), first, []
     logger.message(f"config: {CONFIG}")
     ctx = mp.get_context("spawn")
-    with ctx.Pool(CONFIG["parallel"]["workers"], init_worker, (ctx.Lock(), CONFIG, live)) as pool:
+    with ctx.Pool(CONFIG["parallel"]["workers"], init_worker, (ctx.Lock(), CONFIG, run / ckpt["live"])) as pool:
         # Episodes are numbered in the order they finish.
         episodes = pool.imap_unordered(play, range(first, TRAINING["episodes"]))
         for episode, (samples, stats) in enumerate(episodes, first + 1):
@@ -120,17 +142,18 @@ def train(resume=None, hours=CONFIG["parallel"]["hours"]):
                 opt.step()
                 # Last minibatch's losses.
                 stats |= {"loss": loss.item(), "value": value.item(), "policy": policy.item()}
-            save(model.state_dict(), live)
+            # Checkpoint before publish: a new phase's opponents include it.
+            if episode % ckpt["save_every"] == 0:
+                save(model.state_dict(), run / f"episode_{episode}.pt")
+                save({"model": model.state_dict(), "opt": opt.state_dict(), "episode": episode},
+                     run / "latest.pt")
+            publish(model, run, episode)
             stats |= {"episode": episode, "buffer": len(buffer), "hours": round((time.time() - start) / 3600, 3)}
             logger.episode(stats)
             recent.append(stats)
             if episode % ckpt["log_every"] == 0:
                 logger.summary(recent)
                 recent = []
-            if episode % ckpt["save_every"] == 0:
-                save(model.state_dict(), run / f"episode_{episode}.pt")
-                save({"model": model.state_dict(), "opt": opt.state_dict(), "episode": episode},
-                     run / "latest.pt")
             if time.time() - start > hours * 3600:
                 logger.message(f"time budget of {hours} h reached after episode {episode}")
                 break
