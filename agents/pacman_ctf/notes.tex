@@ -164,7 +164,7 @@
 
 \bigskip\hrule
 
-\datehead{9 December 2026}
+\datehead{8 December 2026 (night run)}
 
 \begin{itemize}
   \item Resumed the second run from episode 500 for 1245 more episodes
@@ -194,6 +194,57 @@
 
 \begin{itemize}
   \item Search now worse than the raw policy; potential reason: min-max $Q$ scaling amplifies noise from red's random moves
+\end{itemize}
+
+\bigskip\hrule
+
+\datehead{9 December 2026}
+
+\begin{itemize}
+  \item Current state: a blue model that does very well against a random red agent
+  \item Next natural step: bring red up to speed
+  \item Without training, blue's checkpoint used directly for red against a random blue opponent: wins about 75\% of the time
+  \item Next: only the red team trained; blue frozen to the checkpoint from the 8 December night run
+  \item Within about 350 episodes of training, red comfortably beating blue
+\end{itemize}
+
+\bigskip\hrule
+
+\datehead{9 December 2026 (evening)}
+
+\begin{itemize}
+  \item Two models now that definitely do very well against a random agent
+  \item Final checkpoint from 9 December (episode 350) beats blue comfortably
+  \item Instead of that final checkpoint, the checkpoint at the episode 50 mark taken as the starting point: beats blue about 60\% of the time, loses about 30\% of the time
+  \item Agents trained from it with self-play: no model frozen, both teams play and learn
+  \item Within 100 episodes of training, the gap just starts getting wider: red gets better and better, blue gets worse
+  \item Next step: maybe the final checkpoint (episode 350) instead of the same one, and train red and blue alternately, so that one gets better, then the other
+  \begin{enumerate}
+    \item Freeze red, train blue until it gets better
+    \item Freeze blue, train red
+    \item Repeat iteratively until, hopefully, both get really strong
+  \end{enumerate}
+  \item Idea: like a GAN, two competing networks, but here the same network
+  \item Potential issue: with red frozen and blue trained on the same network, blue improving may instead be red degrading; to check by monitoring a few runs
+\end{itemize}
+
+\bigskip\hrule
+
+\datehead{10 December 2026}
+
+\begin{itemize}
+  \item Alternating pattern tried:
+  \begin{enumerate}
+    \item Blue: does well against random after 1750 episodes
+    \item Red: better than that blue after 350 episodes
+    \item Blue trained on top of this for 700 episodes: better than this final red
+    \item Red trained for 500 episodes: better than the final blue
+  \end{enumerate}
+  \item Issue: this red does better than the final blue, but not better than the original blue of 1750 episodes
+  \item Seems like it is not gaining mastery over the game; it just learns to beat the current opponent
+  \item If this is a mixed-strategy game, that makes sense: one should not only train against one's best opponent
+  \item If it is something like Pok\'emon: have a pool of the previous opponents and train against them in a mixed or joint manner
+  \item Experiments for 11 December
 \end{itemize}
 
 \end{document}
