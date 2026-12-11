@@ -6,8 +6,8 @@ game:
 
 search:
   simulations: 400        # Per move (notes: 800).
-  teams: [blue, red]      # Teams that search and learn; the other team is played by the opponent.
-  opponent: null          # Frozen network for the other team (its policy alone, no search; never trained),
+  teams: [blue]           # Teams that search and learn; the other team is played by the opponent.
+  opponent: checkpoints/2026-12-09-12-32-39/episode_371_stopped.pt  # Frozen network for the other team (its policy alone, no search; never trained),
                           # relative to this folder; or a list of them, a pool: one drawn per episode.
                           # null: uniformly random legal moves.
   opponent_search: false  # true: the frozen opponent searches too (its own tree, with its network), not trained.
@@ -15,11 +15,11 @@ search:
   normalize_q: true       # Rescale Q to [0, 1] in the search (MuZero), so small Q gaps still steer visits.
 
 training:
-  episodes: 500
+  episodes: 700
   stop: null              # Early stop on the trained team's results in training games (episodes: the hard cap):
                           # {window: 30, win: 0.7, after: 150, floor: 0.5} stops once the win rate over the last
                           # `window` episodes reaches `win`, or, past `after` episodes, once it is at least `floor`.
-  init: checkpoints/2026-12-09-12-32-39/episode_50.pt  # Starting weights of a new run, relative to this folder (not
+  init: checkpoints/2026-12-09-12-32-39/episode_371_stopped.pt  # Starting weights of a new run, relative to this folder (not
                           # used on --resume). null: random initialization.
   buffer: 20000           # Samples kept.
   batch: 64               # Minibatch size.
