@@ -1,6 +1,6 @@
 """Alternating training: worker processes run episodes in parallel; the main process stores the samples and fits
 the network with the AlphaZero loss, and publishes the new weights for the workers' next episodes.
-In phases: one team learns (blue first) while frozen checkpoints of the network play the other; then they swap.
+In phases: one team learns (first_team first) while frozen checkpoints of the network play the other; then they swap.
 Parameters: mcts_config.yaml.
 
     python train.py                                         # Fresh run.
@@ -11,6 +11,7 @@ import argparse
 import multiprocessing as mp
 import os
 import random
+import shutil
 import time
 from collections import deque
 from pathlib import Path
@@ -95,15 +96,15 @@ def play(_):
     return to_samples(experience), stats
 
 
-def publish(model, run, episode):
+def publish(model, run, episode, origin=0):
     """Writes the weights the workers read (live) with the phase's learning team and its opponents. Phase k (from
-    episode k * phase): blue learns if k is even, red if odd; the opponents are the network's checkpoints
-    (episode_N.pt, every save_every episodes) from the last pool_phases phases; in phase 0, the untrained one."""
-    phase = TRAINING["phase"]
-    k = episode // phase
-    opponents = [str(run / f"episode_{e}.pt") for e in range(0, k * phase + 1, CONFIG["checkpoints"]["save_every"])
-                 if e > (k - TRAINING["pool_phases"]) * phase]
-    save({"model": model.state_dict(), "team": TEAMS[k % 2], "opponents": opponents},
+    episode origin + k * phase): first_team learns if k is even, the other team if odd; the opponents are the last
+    pool_checkpoints of the run's checkpoints (episode_N.pt, either team's) saved up to the phase's start."""
+    k = (episode - origin) // TRAINING["phase"]
+    team = TRAINING["first_team"] if k % 2 == 0 else next(t for t in TEAMS if t != TRAINING["first_team"])
+    saved = sorted(int(f.stem.split("_")[1]) for f in run.glob("episode_*.pt"))
+    opponents = [str(run / f"episode_{e}.pt") for e in saved if e <= origin + k * TRAINING["phase"]]
+    save({"model": model.state_dict(), "team": team, "opponents": opponents[-TRAINING["pool_checkpoints"]:]},
          run / CONFIG["checkpoints"]["live"])
 
 
@@ -117,10 +118,21 @@ def train(resume=None, hours=CONFIG["parallel"]["hours"]):
     run = prepare_run(CHECKPOINTS, CONFIG_PATH, CONFIG, resume)
     model = Net().to(DEVICE)
     opt = torch.optim.SGD(model.parameters(), lr=TRAINING["lr"], momentum=TRAINING["momentum"])
-    first = load_checkpoint(resume, model, opt, DEVICE) if resume else 0
-    if not resume:
+    # init: start from another run's latest.pt, with its checkpoints up to it as opponents; episodes continue
+    # its numbering, and phases count from it.
+    init = TRAINING["init"] and Path(__file__).parent / TRAINING["init"]
+    origin = torch.load(init, map_location="cpu")["episode"] if init else 0
+    assert origin % ckpt["save_every"] == 0, "init must be a checkpoint episode"
+    if resume:
+        first = load_checkpoint(resume, model, opt, DEVICE)
+    elif init:
+        first = load_checkpoint(init, model, opt, DEVICE)
+        for e in range(0, origin + 1, ckpt["save_every"]):
+            shutil.copy(init.parent / f"episode_{e}.pt", run / f"episode_{e}.pt")
+    else:
+        first = 0
         save(model.state_dict(), run / "episode_0.pt")  # Untrained: baseline for evaluation, phase 0's opponent.
-    publish(model, run, first)
+    publish(model, run, first, origin)
     buffer = deque(maxlen=TRAINING["buffer"])
     batch = TRAINING["batch"]
     # Output: train.log (readable) and train_log.jsonl (stats) in the run's folder.
@@ -147,7 +159,7 @@ def train(resume=None, hours=CONFIG["parallel"]["hours"]):
                 save(model.state_dict(), run / f"episode_{episode}.pt")
                 save({"model": model.state_dict(), "opt": opt.state_dict(), "episode": episode},
                      run / "latest.pt")
-            publish(model, run, episode)
+            publish(model, run, episode, origin)
             stats |= {"episode": episode, "buffer": len(buffer), "hours": round((time.time() - start) / 3600, 3)}
             logger.episode(stats)
             recent.append(stats)
