@@ -12,7 +12,8 @@ def run_episode(model, env, num_simulations=800, teams=TEAMS, gamma=1.0, normali
                 opponent_search=True):
     """model: the network (model.Net). env: BilevelEnvWrapper over pacman_ctf with end_reward_only.
     teams: the teams that search with model (see run_simulations); the other team plays random legal actions,
-    or, given opponent (a network), plays with it: searching with opponent_search, else sampling its policy.
+    or, given opponent (a network), plays with it: it searches too, and moves from its search with opponent_search,
+    else from its policy.
     Only the teams' agents are in the experience.
     gamma: discount per step. normalize_q: MuZero-style Q rescaling in the search (run_simulations).
     Returns the experience: one dict per step (the first is the role choice) with the network input x (one per

@@ -66,9 +66,9 @@ def run_simulations(model, env, obs, masks, total_food, max_time, num_simulation
     num_simulations: number of simulations to run.
     teams: the teams that search with model. Without opponent, the other team plays uniformly random legal
     actions, in the simulations and in the returned joint action; the network never sees its observations.
-    opponent: a network for the other team (teams: one team). With opponent_search, the other team searches too,
-    in the same simulations, with its own graph and this network; without, it samples its actions from this
-    network's policy.
+    opponent: a network for the other team (teams: one team). The other team searches too, in the same simulations,
+    with its own graph and this network. Its move: from its search with opponent_search; without, sampled from this
+    network's policy at the root.
     gamma: discount per step (joint move): a value or reward d steps below a node counts gamma^d there.
     normalize_q: rescale Q to [0, 1] in PUCT by the smallest and largest Q in the team's tree (MinMaxScaler).
     Returns pi, P (teams' agents only), V and the joint action.
@@ -78,25 +78,10 @@ def run_simulations(model, env, obs, masks, total_food, max_time, num_simulation
     models = {t: model for t in teams}
     if opponent is not None:
         assert len(teams) == 1, "with an opponent network, teams is the one team that uses model"
-        if opponent_search:
-            models |= {t: opponent for t in others}
+        models |= {t: opponent for t in others}
     searching = tuple(models)
     # Teams whose observations are built: the other team's too, given opponent.
     observed = TEAMS if opponent is not None else teams
-    # Opponent's policy per node (without opponent_search).
-    policy = {}
-
-    def other_actions(x, m):
-        """Actions of the teams that do not search: sampled from opponent's policy, else uniformly random."""
-        actions = random_actions(m, searching)
-        if opponent is not None and not opponent_search:
-            for t in others:
-                k = key(x[t])
-                if k not in policy:
-                    policy[k] = evaluate(opponent, x[t], m[f"{t}_0"], m[f"{t}_1"])[0]
-                actions[f"{t}_0"] = sample(policy[k][0])
-                actions[f"{t}_1"] = sample(policy[k][1])
-        return actions
     # One graph per team; a node is the team's agent 0 builder observation.
     # W, N keyed by key(observation): a 5 x 5 array over joint actions (a0, a1); missing nodes are all 0.
     W = {t: defaultdict(lambda: np.zeros((ACTIONS, ACTIONS))) for t in searching}
@@ -126,7 +111,7 @@ def run_simulations(model, env, obs, masks, total_food, max_time, num_simulation
         done, depth = False, 0
         # Descend while the current node is in every graph (membership checked on N: no defaultdict insert).
         while not done and all(key(x[t]) in N[t] for t in searching):
-            actions = other_actions(x, m)
+            actions = random_actions(m, searching)
             for t in searching:
                 k = key(x[t])
                 p, _ = cache[t][k]
@@ -161,15 +146,18 @@ def run_simulations(model, env, obs, masks, total_food, max_time, num_simulation
 
     # Root outputs. pi: root visit counts as a distribution (counts sum to num_simulations).
     # P: network policy after masking. V: network value of the root, blue's view.
-    # actions: joint action sampled from the joint visit counts; random for the other team, or from the
-    # opponent's search or policy.
-    pi, P, actions = {}, {}, other_actions({t: obs[f"{t}_0"] for t in observed}, masks)
+    # actions: joint action sampled from the joint visit counts; random for the other team without opponent; the
+    # opponent's sampled from its network policy without opponent_search.
+    pi, P, actions = {}, {}, random_actions(masks, searching)
     for t in searching:
         k = key(obs[f"{t}_0"])
         n, (p, _) = N[t][k], cache[t][k]
         # Per agent: its visits, summed over the other agent's actions.
         pi[f"{t}_0"], pi[f"{t}_1"] = n.sum(1) / n.sum(), n.sum(0) / n.sum()
-        a0, a1 = divmod(sample(n.ravel()), ACTIONS)
+        if t in others and not opponent_search:
+            a0, a1 = sample(p[0]), sample(p[1])
+        else:
+            a0, a1 = divmod(sample(n.ravel()), ACTIONS)
         actions[f"{t}_0"], actions[f"{t}_1"] = a0, a1
         P[f"{t}_0"], P[f"{t}_1"] = p[0], p[1]
 

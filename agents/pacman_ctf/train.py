@@ -1,6 +1,7 @@
 """Alternating training: worker processes run episodes in parallel; the main process stores the samples and fits
 the network with the AlphaZero loss, and publishes the new weights for the workers' next episodes.
-In phases: one team learns (first_team first) while frozen checkpoints of the network play the other; then they swap.
+mode alternating, in phases: one team learns (first_team first) while frozen checkpoints of the network play the other;
+then they swap. mode mixed: blue learns in even tasks, red in odd ones, each against frozen checkpoints.
 Parameters: mcts_config.yaml.
 
     python train.py                                         # Fresh run.
@@ -76,15 +77,16 @@ def init_worker(lock, config, live):
                     search["opponent_search"])
 
 
-def play(_):
+def play(task):
     """Worker: one episode on a map from the config, with the latest published weights as the learning team and
-    a random one of its opponents as the other."""
+    a random one of its opponents as the other. task: the task's index; in mixed mode, blue learns if even, red if odd."""
     global _version, _team, _opponents, _opponent_path
     version = os.stat(_live).st_mtime_ns
     if version != _version:
         live = torch.load(_live, map_location=DEVICE)
         _model.load_state_dict(live["model"])
         _team, _opponents, _version = live["team"], live["opponents"], version
+    team = _team or TEAMS[task % 2]  # Mixed mode publishes no team.
     opponent_path = random.choice(_opponents)
     if opponent_path != _opponent_path:
         _opponent.load_state_dict(torch.load(opponent_path, map_location=DEVICE))
@@ -94,9 +96,9 @@ def play(_):
     map_name = random.choice(game["maps"])
     env = BilevelEnvWrapper(make("pacman_ctf", map_name=map_name, end_reward_only=True, max_steps=game["max_steps"]))
     start = time.time()
-    experience = run_episode(_model, env, search["simulations"], (_team,), search["gamma"], search["normalize_q"],
+    experience = run_episode(_model, env, search["simulations"], (team,), search["gamma"], search["normalize_q"],
                              _opponent, search["opponent_search"])  # Sets eval mode.
-    stats = episode_stats(experience, env) | {"team": _team, "opponent": Path(opponent_path).stem, "map": map_name,
+    stats = episode_stats(experience, env) | {"team": team, "opponent": Path(opponent_path).stem, "map": map_name,
                                               "secs": round(time.time() - start, 1)}
     return to_samples(experience), stats
 
@@ -104,11 +106,16 @@ def play(_):
 def publish(model, run, episode, origin=0):
     """Writes the weights the workers read (live) with the phase's learning team and its opponents. Phase k (from
     episode origin + k * phase): first_team learns if k is even, the other team if odd; the opponents are the last
-    pool_checkpoints of the run's checkpoints (episode_N.pt, either team's) saved up to the phase's start."""
-    k = (episode - origin) // TRAINING["phase"]
-    team = TRAINING["first_team"] if k % 2 == 0 else next(t for t in TEAMS if t != TRAINING["first_team"])
+    pool_checkpoints of the run's checkpoints (episode_N.pt, either team's) saved up to the phase's start.
+    Mixed mode: no team (the workers pick it); the opponents are the last pool_checkpoints saved so far."""
+    if TRAINING["mode"] == "mixed":
+        team, last = None, episode
+    else:
+        k = (episode - origin) // TRAINING["phase"]
+        team = TRAINING["first_team"] if k % 2 == 0 else next(t for t in TEAMS if t != TRAINING["first_team"])
+        last = origin + k * TRAINING["phase"]
     saved = sorted(int(f.stem.split("_")[1]) for f in run.glob("episode_*.pt"))
-    opponents = [str(run / f"episode_{e}.pt") for e in saved if e <= origin + k * TRAINING["phase"]]
+    opponents = [str(run / f"episode_{e}.pt") for e in saved if e <= last]
     save({"model": model.state_dict(), "team": team, "opponents": opponents[-TRAINING["pool_checkpoints"]:]},
          run / CONFIG["checkpoints"]["live"])
 
