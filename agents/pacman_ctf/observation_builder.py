@@ -7,7 +7,7 @@ import numpy as np
 from bilevel_marl_bench import make
 from bilevel_marl_bench.bilevel_env_wrapper import BilevelEnvWrapper
 from bilevel_marl_bench.pacman_ctf import CHANNELS, ROLES, SCARED_TIME
-from model import ACTIONS, CHANNELS as NUM_CHANNELS, HEIGHT, WIDTH
+from model import CHANNELS as NUM_CHANNELS, HEIGHT, WIDTH
 
 
 class Team(IntEnum):
@@ -32,10 +32,9 @@ def build_initial_observation(team):
     return np.full((NUM_CHANNELS, HEIGHT, WIDTH), team, dtype=np.float32)
 
 
-def build_observation(obs, team, total_food, max_time, prev_action=None):
+def build_observation(obs, team, total_food, max_time):
     """obs: the env's observation of the team's agent 0. team: Team.
     total_food: food on each side at the start of the game. max_time: the env's max_steps.
-    prev_action: agent 0's action index when building for agent 1, None for agent 0.
     Returns (channels, HEIGHT, WIDTH).
     """
     g = dict(zip(CHANNELS, obs["grid"]))
@@ -76,18 +75,8 @@ def build_observation(obs, team, total_food, max_time, prev_action=None):
         *[plane(x) for x in v[22:22 + 2 * len(ROLES)]],
         # 17. Play area: 1 inside the map, 0 in padding.
         pad(np.ones_like(g["walls"])),
-        # 18. Previous agent's action one-hot: all 0 for agent 0.
-        *[plane(prev_action == i) for i in range(ACTIONS)],
     ]
     return np.stack(channels)
-
-
-def with_prev_action(x, action):
-    """Agent 1's input: agent 0's observation x with the previous action channels set to action's one-hot."""
-    x = x.copy()
-    x[-ACTIONS:] = 0  # Needed for the initial observation, where every channel is the team color.
-    x[-ACTIONS + action] = 1
-    return x
 
 
 if __name__ == "__main__":
@@ -110,10 +99,9 @@ if __name__ == "__main__":
     for step in range(2):
         actions = {}
         for t, team in teams.items():
-            # Agent 0, then agent 1 given agent 0's action.
+            # One input for the team's two agents.
             x0 = build_observation(obs[f"{t}_0"], team, total_food, max_time)
             actions[f"{t}_0"] = sample(infos[f"{t}_0"]["action_mask"])
-            x1 = build_observation(obs[f"{t}_0"], team, total_food, max_time, actions[f"{t}_0"])
             actions[f"{t}_1"] = sample(infos[f"{t}_1"]["action_mask"])
         obs, _, _, _, infos = env.step(actions)
         print(f"step {step}: inputs {x0.shape}, actions {actions}")

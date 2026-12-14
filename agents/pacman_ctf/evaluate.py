@@ -3,9 +3,9 @@ with --simulations, the search as in training. Games run in parallel worker proc
 
     python evaluate.py checkpoints/<run>/final.pt [--games 3] [--simulations 400] [--workers 24]
 
-Settings (maps, max steps, teams, discount, Q rescaling) come from the last config the checkpoint's run used. Plays
-every map, as each team that trained (both if alternating), --games times. Prints win/draw/loss and the mean score
-margin (the network's side) and appends them to eval_log.jsonl in the checkpoint's folder.
+Settings (maps, max steps, teams, discount, Q rescaling, input size) come from the last config the checkpoint's run
+used. Plays every map, as each team that trained (both if alternating), --games times. Prints win/draw/loss and the
+mean score margin (the network's side) and appends them to eval_log.jsonl in the checkpoint's folder.
 """
 
 import argparse
@@ -13,6 +13,7 @@ import contextlib
 import io
 import json
 import multiprocessing as mp
+import os
 import random
 import time
 from pathlib import Path
@@ -43,8 +44,8 @@ def play_policy(model, env, team, max_steps):
               else build_observation(obs[f"{team}_0"], Team[team.upper()], total_food, max_steps))
         P, _ = evaluate(model, x0, masks[f"{team}_0"], masks[f"{team}_1"])
         actions = random_actions(masks, (team,))
-        actions[f"{team}_0"] = a0 = sample(P[0])
-        actions[f"{team}_1"] = sample(P[1 + a0])
+        actions[f"{team}_0"] = sample(P[0])
+        actions[f"{team}_1"] = sample(P[1])
         obs, _, terms, truncs, infos = env.step(actions)
         choosing = False
         done = any(terms.values()) or any(truncs.values())
@@ -88,7 +89,9 @@ def main():
     args = parser.parse_args()
     folder = Path(args.checkpoint).parent
     copies = config_copies(folder, CONFIG_PATH.stem)
-    config = load_yaml(copies[-1] if copies else CONFIG_PATH)
+    config_path = copies[-1] if copies else CONFIG_PATH
+    config = load_yaml(config_path)
+    os.environ["PACMAN_CONFIG"] = str(config_path)  # The workers' network input size (model.py): this config's.
     teams = config["search"].get("teams", TEAMS)  # Alternating runs train both teams.
     games = [(m, t) for m in config["game"]["maps"] for t in teams for _ in range(args.games)]
     tasks = [(m, t, args.simulations, config, args.seed * 100_000 + i) for i, (m, t) in enumerate(games)]

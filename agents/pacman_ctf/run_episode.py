@@ -4,7 +4,7 @@ from bilevel_marl_bench import make
 from bilevel_marl_bench.bilevel_env_wrapper import BilevelEnvWrapper
 from bilevel_marl_bench.pacman_ctf import CHANNELS
 from model import Net
-from observation_builder import Team, build_initial_observation, build_observation, with_prev_action
+from observation_builder import Team, build_initial_observation, build_observation
 from run_simulations import TEAMS, run_simulations
 
 
@@ -15,8 +15,8 @@ def run_episode(model, env, num_simulations=800, teams=TEAMS, gamma=1.0, normali
     or, given opponent (a network), plays with it: searching with opponent_search, else sampling its policy.
     Only the teams' agents are in the experience.
     gamma: discount per step. normalize_q: MuZero-style Q rescaling in the search (run_simulations).
-    Returns the experience: one dict per step (the first is the role choice) with, keyed by agent,
-    the network input x, pi and P (searching teams' agents only), mask, and z (the agent's game result:
+    Returns the experience: one dict per step (the first is the role choice) with the network input x (one per
+    team, keyed by its agent 0) and, keyed by agent, pi and P (searching teams' agents only), mask, and z (the agent's game result:
     +1 win, -1 loss, 0 tie, times gamma^k at the step k steps before the end); and V (network value,
     blue agent 0's view).
     """
@@ -46,10 +46,7 @@ def run_episode(model, env, num_simulations=800, teams=TEAMS, gamma=1.0, normali
         masks = {a: infos[a]["action_mask"] for a in env.agents}
         pi, P, V, actions = run_simulations(model, env, x, masks, total_food, max_time, num_simulations, teams,
                                             gamma, normalize_q, opponent, opponent_search)
-        x = {f"{t}_0": x[f"{t}_0"] for t in teams}  # Training samples: the teams' agents only.
-        # Agent 1's input: agent 0's observation with the previous action channels set to the played a0.
-        for t in teams:
-            x[f"{t}_1"] = with_prev_action(x[f"{t}_0"], actions[f"{t}_0"])
+        x = {f"{t}_0": x[f"{t}_0"] for t in teams}  # Training samples: the teams only, one input per team.
         experience.append({"x": x, "mask": masks, "pi": pi, "P": P, "V": V})
 
         obs, rewards, terms, truncs, infos = env.step(actions)

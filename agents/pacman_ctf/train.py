@@ -36,20 +36,25 @@ CHECKPOINTS = Path(__file__).parent / CONFIG["checkpoints"]["dir"]  # Each run g
 
 
 def to_samples(experience):
-    """One sample per agent per step: (x, mask, pi, z, is agent 0)."""
-    return [(step["x"][a], step["mask"][a], step["pi"][a], step["z"][a], a.endswith("_0"))
-            for step in experience for a in step["x"]]
+    """One sample per team per step: (x, masks (2, 5), pis (2, 5), z); x is keyed by the team's agent 0."""
+    samples = []
+    for step in experience:
+        for a0 in step["x"]:
+            a1 = a0[:-1] + "1"
+            samples.append((step["x"][a0], np.stack([step["mask"][a0], step["mask"][a1]]),
+                            np.stack([step["pi"][a0], step["pi"][a1]]), step["z"][a0]))
+    return samples
 
 
 def loss_fn(model, batch):
-    """AlphaZero loss: (z - v)^2 - pi^T log p + c ||theta||^2. Value term only on agent 0's samples."""
+    """AlphaZero loss: (z - v)^2 - pi^T log p + c ||theta||^2; the policy term sums the two agents' terms."""
     device = next(model.parameters()).device
-    x, mask, pi, z, first = (torch.as_tensor(np.array(b), dtype=torch.float32, device=device) for b in zip(*batch))
+    x, mask, pi, z = (torch.as_tensor(np.array(b), dtype=torch.float32, device=device) for b in zip(*batch))
     logits, v = model(x, mask)
     # Invalid actions: log p = -inf and pi = 0; set log p to 0 there to avoid 0 * -inf = NaN.
     log_p = torch.log_softmax(logits, -1).masked_fill(mask == 0, 0)
-    policy = -(pi * log_p).sum(-1).mean()
-    value = ((z - v) ** 2 * first).sum() / first.sum().clamp(min=1)
+    policy = -(pi * log_p).sum((-2, -1)).mean()
+    value = ((z - v) ** 2).mean()
     l2 = TRAINING["c"] * sum((p ** 2).sum() for p in model.parameters())
     return value + policy + l2, value, policy
 

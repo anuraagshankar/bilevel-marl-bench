@@ -2,7 +2,8 @@
 
 game:
   maps: [open]            # Preset map names or "random" (a new map each episode); one is picked per episode.
-                          # The network's input size (model.py) fits the open map only.
+  input_size: [8, 20]     # Network input (height, width): must fit the maps. The open map's size.
+                          # null: 26 x 46, which fits every map.
   max_steps: 800          # Total moves over the 4 agents: 200 per agent (env default 1200).
 
 search:

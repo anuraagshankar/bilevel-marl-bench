@@ -259,4 +259,14 @@
   \item Example: with training rounds Blue 1, Red 1, Blue 2, Red 2, Red 2 trains against checkpoints of Blue 2, Red 1 and Blue 1
 \end{itemize}
 
+\bigskip\hrule
+
+\datehead{14 December 2026}
+
+\begin{itemize}
+  \item Network architecture changed: one softmax per agent in the team
+  \item Network outputs 10 numbers, thought of as two heads: 5 numbers per agent
+  \item Softmax and action masking applied separately on each head
+\end{itemize}
+
 \end{document}
