@@ -21,9 +21,8 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from bilevel_marl_bench import make
-from bilevel_marl_bench.bilevel_env_wrapper import BilevelEnvWrapper
 from bilevel_marl_bench.pacman_ctf import CHANNELS
+from maps import make_env
 from model import Net
 from observation_builder import Team, build_initial_observation, build_observation
 from run_episode import run_episode
@@ -69,7 +68,7 @@ def play(task):
     random.seed(seed)
     np.random.seed(seed)
     game, search = config["game"], config["search"]
-    env = BilevelEnvWrapper(make("pacman_ctf", map_name=map_name, end_reward_only=True, max_steps=game["max_steps"]))
+    env, map_name = make_env(map_name, game["max_steps"])  # A random map's name gets its size.
     with contextlib.redirect_stdout(io.StringIO()):  # The game prints a line when it ends.
         if simulations:
             run_episode(_model, env, simulations, (team,), search["gamma"], search["normalize_q"])

@@ -2,6 +2,7 @@
 \usepackage[margin=1in]{geometry}
 \usepackage{amsmath}
 \usepackage{enumitem}
+\usepackage{graphicx}
 \usepackage[skins,breakable]{tcolorbox}
 \newtcolorbox{notebox}{breakable, enhanced, colback=yellow!12, colframe=yellow!60!black, boxrule=0.5pt, arc=2mm, left=6pt, right=6pt, top=4pt, bottom=4pt, before skip=10pt, after skip=10pt}
 \usepackage{hyperref}
@@ -267,6 +268,31 @@
   \item Network architecture changed: one softmax per agent in the team
   \item Network outputs 10 numbers, thought of as two heads: 5 numbers per agent
   \item Softmax and action masking applied separately on each head
+  \item Run:
+  \begin{itemize}
+    \item Same open map, but food reduced from 18 to 9 on each side
+    \item Episode length cut from 800 to 400; simulations kept at 400
+    \item Mixed training instead of alternating: of $n$ concurrent episodes, in $n/2$ Blue is the learner and Red is frozen, and vice versa in the other $n/2$
+    \item Frozen agent: any of the last 20 checkpoints, so the agent always learns against a mixture of opponents rather than a single one
+    \item Red and Blue trained concurrently, not in blocks of episodes for one and then the other; a single episode has only a single learner
+    \item Full search for both agents in every episode, even the frozen opponent: it forms its tree and takes its action from its MCTS tree
+  \end{itemize}
+  \item Results:
+  \begin{itemize}
+    \item Agents already learning after 1000 episodes
+    \item Replays after 2000 episodes: Blue goes for the food directly; once it has enough food, its agents place themselves near their own food to defend it and win
+    \item Blue kept improving up to 2000 episodes: 82\% win rate against past agents
+    \item Red plateaued; possibly Blue's random optimization found a strategy Red missed
+    \item Red still learned: at 2000 episodes it beats 52\% of the opponents
+    \item Role choices for both colours pretty much finalized during the initial stages of learning
+    \item Blue: one free and one capped agent, a more attacking-oriented choice
+    \item Blue's free agent: once it has attacked and collected some food, it sits back and defends
+    \item Red: one free and one deep agent, a more defensive choice
+  \end{itemize}
 \end{itemize}
+
+\begin{center}
+  \includegraphics[width=\linewidth]{checkpoints/2026-12-14-14-32-57/plots/training_stats.png}
+\end{center}
 
 \end{document}
