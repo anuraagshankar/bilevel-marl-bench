@@ -15,7 +15,7 @@
 \maketitle
 \vspace{-3em}
 
-\datehead{7 December 2026: understanding Pacman and an AlphaZero-style implementation}
+\datehead{7 December 2026}
 
 \section{State / observation representation}
 
@@ -128,7 +128,7 @@
 
 \bigskip\hrule
 
-\datehead{7 December 2026 (night): first experiment, implementation with self-play}
+\datehead{7 December 2026 (night)}
 
 \begin{itemize}
   \item Through experimentation, based on the Mac Studio compute: episode collection on 12 processes in parallel
@@ -245,6 +245,18 @@
   \item If this is a mixed-strategy game, that makes sense: one should not only train against one's best opponent
   \item If it is something like Pok\'emon: have a pool of the previous opponents and train against them in a mixed or joint manner
   \item Experiments for 11 December
+\end{itemize}
+
+\bigskip\hrule
+
+\datehead{11 December 2026}
+
+\begin{itemize}
+  \item Suggestion from 10 December attempted
+  \item Blue trained first for 400 episodes; then each agent trained alternately for 250 episodes
+  \item Each agent trained not only against the last best opponent, but against the last 20 saved checkpoints, regardless of colour
+  \item Checkpoints saved every 50 episodes
+  \item Example: with training rounds Blue 1, Red 1, Blue 2, Red 2, Red 2 trains against checkpoints of Blue 2, Red 1 and Blue 1
 \end{itemize}
 
 \end{document}
