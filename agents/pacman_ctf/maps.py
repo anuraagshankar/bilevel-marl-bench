@@ -20,12 +20,17 @@ def random_sizes():
 RANDOM_SIZES = random_sizes()
 
 
-def make_env(map_name, max_steps):
+def make_env(map_name, max_steps, random_max_size=None):
     """The wrapped env on a map, and the map's label for the logs. "random": a new maze, of a size drawn from
-    RANDOM_SIZES with the global random module; its label has the size, e.g. random_20x8."""
+    RANDOM_SIZES with the global random module; its label has the size, e.g. random_20x8.
+    random_max_size: (height, width), like the config's input_size: only the sizes up to it. None: all."""
     label, settings = map_name, {}
     if map_name == "random":
-        w, h = random.choice(RANDOM_SIZES)
+        max_h, max_w = random_max_size or (HEIGHT, WIDTH)
+        sizes = [(w, h) for w, h in RANDOM_SIZES if w <= max_w and h <= max_h]
+        if not sizes:
+            raise ValueError(f"no random map size fits random_max_size {random_max_size}: {RANDOM_SIZES}")
+        w, h = random.choice(sizes)
         label, settings = f"random_{w}x{h}", {"map_size": (w, h)}
     env = make("pacman_ctf", map_name=map_name, end_reward_only=True, max_steps=max_steps, **settings)
     return BilevelEnvWrapper(env), label

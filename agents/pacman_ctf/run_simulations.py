@@ -19,6 +19,33 @@ def key(x):
     return x.tobytes()
 
 
+class State:
+    """A game state in the search: its env, action masks and node key per observed team, and, if the game is over
+    there, its rewards. children: the states already reached from it, keyed by joint action."""
+
+    def __init__(self, env, masks, keys, rewards=None):
+        self.env, self.masks, self.keys, self.rewards = env, masks, keys, rewards
+        self.children = {}
+
+
+def copy_env(env):
+    """A copy of env to step. What never changes during a game is shared, not copied."""
+    game = env.unwrapped
+    constant = (game.layout, game._zones, game.observation_spaces, game.action_spaces)
+    return copy.deepcopy(env, {id(c): c for c in constant})
+
+
+def step(state, actions, observed, total_food, max_time):
+    """Plays a joint action on a copy of the state's env. Returns the new State and its builder observations
+    (None if the game is over)."""
+    env = copy_env(state.env)
+    obs, rewards, terms, truncs, infos = env.step(actions)
+    if any(terms.values()) or any(truncs.values()):
+        return State(None, None, None, rewards), None
+    x = {t: build_observation(obs[f"{t}_0"], Team[t.upper()], total_food, max_time) for t in observed}
+    return State(env, {a: infos[a]["action_mask"] for a in infos}, {t: key(x[t]) for t in observed}), x
+
+
 def evaluate(model, x0, m0, m1):
     """One pass for the team's two agents.
     x0: the team's builder observation (agent 0's). m0, m1: action masks of agent 0 and agent 1.
@@ -91,29 +118,30 @@ def run_simulations(model, env, obs, masks, total_food, max_time, num_simulation
     # Per team; only updated with normalize_q, otherwise it leaves Q unchanged.
     scaler = {t: MinMaxScaler() for t in searching}
 
-    def add(t, x0, m):
-        """Adds a team's node (if new) and returns its cached (P, value)."""
-        k = key(x0)
+    def add(t, k, x0, m):
+        """Adds a team's node with key k (if new) and returns its cached (P, value)."""
         if k not in N[t]:
             W[t][k], N[t][k] = np.zeros((ACTIONS, ACTIONS)), np.zeros((ACTIONS, ACTIONS))
             cache[t][k] = evaluate(models[t], x0, m[f"{t}_0"], m[f"{t}_1"])
         return cache[t][k]
 
+    # Every state is stepped to once and kept for the other simulations: the game's moves are deterministic.
+    root = State(env, masks, {t: key(obs[f"{t}_0"]) for t in observed})
     # The root starts in every searching team's graph.
     for t in searching:
-        add(t, obs[f"{t}_0"], masks)
+        add(t, root.keys[t], obs[f"{t}_0"], masks)
 
     for _ in range(num_simulations):
-        sim_env = copy.deepcopy(env)
-        x, m = {t: obs[f"{t}_0"] for t in observed}, masks
+        state = root
         # (step, team, node key, a0, a1) visited in this simulation, for the backup.
         path = []
-        done, depth = False, 0
+        depth = 0
         # Descend while the current node is in every graph (membership checked on N: no defaultdict insert).
-        while not done and all(key(x[t]) in N[t] for t in searching):
+        while state.rewards is None and all(state.keys[t] in N[t] for t in searching):
+            m = state.masks
             actions = random_actions(m, searching)
             for t in searching:
-                k = key(x[t])
+                k = state.keys[t]
                 p, _ = cache[t][k]
                 # Flat over the 25 joint actions: prior P(a0) P(a1), valid if both actions are.
                 j = compute_action(np.outer(p[0], p[1]).ravel(), np.outer(m[f"{t}_0"], m[f"{t}_1"]).ravel(),
@@ -122,21 +150,21 @@ def run_simulations(model, env, obs, masks, total_food, max_time, num_simulation
                 actions[f"{t}_0"], actions[f"{t}_1"] = a0, a1
                 path.append((depth, t, k, a0, a1))
             depth += 1
-            # Joint action through the env, then the new builder observations of each team's agent 0.
-            env_obs, rewards, terms, truncs, infos = sim_env.step(actions)
-            done = any(terms.values()) or any(truncs.values())
-            if not done:
-                x = {t: build_observation(env_obs[f"{t}_0"], Team[t.upper()], total_food, max_time)
-                     for t in observed}
-                m = {a: infos[a]["action_mask"] for a in infos}
+            # Joint action: through the env the first time, with the new builder observations x of each team's
+            # agent 0; then from the state's children.
+            joint = tuple(actions[a] for a in env.possible_agents)
+            if joint not in state.children:
+                state.children[joint], x = step(state, actions, observed, total_food, max_time)
+            state = state.children[joint]
 
         # Value v[t] from team t's view, at the last step's node: the game result if over (end_reward_only),
         # else gamma times its network's value of the new node, one step below.
-        if done:
-            v = {t: rewards[f"{t}_0"] for t in searching}
+        if state.rewards is not None:
+            v = {t: state.rewards[f"{t}_0"] for t in searching}
         else:
-            # Add the new node to every graph (kept as is if a team already has it).
-            v = {t: gamma * add(t, x[t], m)[1] for t in searching}
+            # Add the new node to every graph (kept as is if a team already has it). The state is new too (a kept
+            # one is in every graph), so x is its observations.
+            v = {t: gamma * add(t, state.keys[t], x[t], state.masks)[1] for t in searching}
         # Backup: update W with the team's v, discounted by gamma per step above the last, and N.
         for d, t, k, a0, a1 in path:
             W[t][k][a0, a1] += gamma ** (depth - 1 - d) * v[t]

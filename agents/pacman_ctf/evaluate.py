@@ -68,7 +68,8 @@ def play(task):
     random.seed(seed)
     np.random.seed(seed)
     game, search = config["game"], config["search"]
-    env, map_name = make_env(map_name, game["max_steps"])  # A random map's name gets its size.
+    # A random map's name gets its size.
+    env, map_name = make_env(map_name, game["max_steps"], game.get("random_max_size"))
     with contextlib.redirect_stdout(io.StringIO()):  # The game prints a line when it ends.
         if simulations:
             run_episode(_model, env, simulations, (team,), search["gamma"], search["normalize_q"])

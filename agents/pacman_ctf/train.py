@@ -69,7 +69,7 @@ def init_worker(lock, config, live):
     # One worker at a time: concurrent MPS init can deadlock on the Metal shader cache's file lock.
     with lock:
         _model, _opponent = Net().to(DEVICE), Net().to(DEVICE)
-        env, _ = make_env(config["game"]["maps"][0], max_steps=8)
+        env, _ = make_env(config["game"]["maps"][0], 8, config["game"].get("random_max_size"))
         # Warm-up: compiles the GPU kernels.
         run_episode(_model, env, 5, ("blue",), search["gamma"], search["normalize_q"], _opponent,
                     search["opponent_search"])
@@ -91,7 +91,7 @@ def play(task):
         _opponent_path = opponent_path
     # New env per episode, one per process: the game's win threshold is a module-level global set on reset.
     game, search = _config["game"], _config["search"]
-    env, map_name = make_env(random.choice(game["maps"]), game["max_steps"])
+    env, map_name = make_env(random.choice(game["maps"]), game["max_steps"], game.get("random_max_size"))
     start = time.time()
     experience = run_episode(_model, env, search["simulations"], (team,), search["gamma"], search["normalize_q"],
                              _opponent, search["opponent_search"])  # Sets eval mode.
