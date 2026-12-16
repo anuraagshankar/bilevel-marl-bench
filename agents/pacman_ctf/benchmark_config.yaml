@@ -3,8 +3,10 @@
 agent: contest_agent.py   # The team to evaluate: a file with the contest's create_team, like its my_team.py.
 agent_options:            # Passed to its create_team.
   checkpoint: checkpoints/2026-12-15-01-15-58/episode_3500.pt
+  simulations: 400        # Search simulations per move, with the hidden enemies placed by a probability map. 0: none.
 
 opponents: [capman, pacman_agent] # Folders in opponents/, each with a my_team.py.
 map_sizes: [[20, 7], [20, 8], [20, 15], [32, 10], [18, 20], [32, 16]] # Random maps (width, height).
 games: 4                  # Per opponent, map size and side. Both sides and all opponents get the same maps.
+time_limits: false        # true: the contest's, per move: the third one over 1 s loses, as does any over 3 s.
 workers: 16               # Parallel games.

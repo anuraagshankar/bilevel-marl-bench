@@ -1,5 +1,6 @@
 """Evaluates a contest team against other contest teams on the original Pacman contest's engine: agents move one at a
-time, see enemies only nearby, and lose if they crash or exceed the time limits. Settings: benchmark_config.yaml.
+time, see enemies only nearby, and lose if they crash or, with time_limits, take too long.
+Settings: benchmark_config.yaml.
 
     pip install -e ".[pacman-contest]"    # Once, from the repo's root.
     python benchmark.py
@@ -43,6 +44,9 @@ def play(task):
         agents = [red[0], blue[0], red[1], blue[1]]
         game = CaptureRules(quiet=True).new_game(layout, agents, NullGraphics(), MAX_STEPS, mute_agents=True,
                                                  catch_exceptions=True)
+        if not config["time_limits"]:
+            for limit in ("get_move_warning_time", "get_move_timeout", "get_max_total_time"):
+                setattr(game.rules, limit, lambda: 3600)
         game.run()
     score = game.state.data.score  # Positive: red ahead. A team that crashed or ran out of time loses by 1.
     error = "".join(o.getvalue()[-2000:] for o in game.agent_output) if game.agent_crashed else None
