@@ -1,9 +1,10 @@
 """Evaluates a contest team against other contest teams on the original Pacman contest's engine: agents move one at a
 time, see enemies only nearby, and lose if they crash or, with time_limits, take too long.
-Settings: benchmark_config.yaml.
+Settings: benchmark_config.yaml, or the config file given.
 
     pip install -e ".[pacman-contest]"    # Once, from the repo's root.
     python benchmark.py
+    python benchmark.py benchmark_ppo_config.yaml
 
 Prints win/draw/loss and the mean score margin, per opponent and side.
 """
@@ -54,7 +55,7 @@ def play(task):
 
 
 def main():
-    config = load_yaml(FOLDER / "benchmark_config.yaml")
+    config = load_yaml(sys.argv[1] if len(sys.argv) > 1 else FOLDER / "benchmark_config.yaml")
     sizes = config["map_sizes"]
     tasks = [(config, opponent, side, size, 1000 * i + game) for opponent in config["opponents"]
              for side in ("red", "blue") for i, size in enumerate(sizes) for game in range(config["games"])]

@@ -155,7 +155,7 @@ def play(episode):
             _opponent_path = path
         opponent, name = _opponent, Path(path).stem
     game = _config["game"]
-    env, map_name = make_env(random.choice(game["maps"]), game["max_steps"], game.get("random_max_size"))
+    env, map_name = make_env(random.choice(game["maps"]), game["max_steps"], random_sizes=game["random_sizes"])
     team, start = TEAMS[episode % 2], time.time()
     episodes = play_episode(_model, opponent, env, team)
     steps = episodes[0]

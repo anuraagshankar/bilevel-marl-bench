@@ -20,14 +20,15 @@ def random_sizes():
 RANDOM_SIZES = random_sizes()
 
 
-def make_env(map_name, max_steps, random_max_size=None):
+def make_env(map_name, max_steps, random_max_size=None, random_sizes=None):
     """The wrapped env on a map, and the map's label for the logs. "random": a new maze, of a size drawn from
     RANDOM_SIZES with the global random module; its label has the size, e.g. random_20x8.
-    random_max_size: (height, width), like the config's input_size: only the sizes up to it. None: all."""
+    random_max_size: (height, width), like the config's input_size: only the sizes up to it. None: all.
+    random_sizes: if given, the (width, height) to draw from instead."""
     label, settings = map_name, {}
     if map_name == "random":
         max_h, max_w = random_max_size or (HEIGHT, WIDTH)
-        sizes = [(w, h) for w, h in RANDOM_SIZES if w <= max_w and h <= max_h]
+        sizes = random_sizes or [(w, h) for w, h in RANDOM_SIZES if w <= max_w and h <= max_h]
         if not sizes:
             raise ValueError(f"no random map size fits random_max_size {random_max_size}: {RANDOM_SIZES}")
         w, h = random.choice(sizes)

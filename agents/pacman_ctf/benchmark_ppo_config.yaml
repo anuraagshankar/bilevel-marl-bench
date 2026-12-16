@@ -1,0 +1,12 @@
+# Benchmark of a PPO checkpoint against other contest teams: python benchmark.py benchmark_ppo_config.yaml
+# Settings as in benchmark_config.yaml.
+
+agent: contest_agent_ppo.py
+agent_options:
+  checkpoint: checkpoints/2026-12-16-22-58-28/update_1500.pt
+
+opponents: [capman, pacman_agent]
+map_sizes: [[20, 7], [20, 8], [20, 15], [32, 10], [18, 20], [36, 14], [38, 13]]
+games: 4                  # Per opponent, map size and side.
+time_limits: false
+workers: 16
