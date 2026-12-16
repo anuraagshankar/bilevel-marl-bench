@@ -14,10 +14,12 @@ search:
   normalize_q: true       # Rescale Q to [0, 1] in the search (MuZero), so small Q gaps still steer visits.
   opponent_search: true   # The frozen opponent searches with its network too. Its move: true, from its search;
                           # false, sampled from its network policy at the real state.
+  role_noise: 0.1         # Share of random noise in the learning team's role priors, so that the search keeps trying
+                          # every role. Training only; 0: none.
 
 training:
-  episodes: 3500          # Last episode number (a run from init continues init's numbering).
-  buffer: 50000           # Samples kept.
+  episodes: 5000          # Last episode number (a run from init continues init's numbering).
+  buffer: 150000          # Samples kept.
   batch: 128              # Minibatch size.
   train_steps: 100        # Gradient steps per episode.
   mode: mixed             # alternating: in phases (below). mixed: blue learns in even tasks, red in odd ones, each
@@ -26,9 +28,9 @@ training:
   phase: 250              # Episodes per phase. One network: one team learns against frozen checkpoints of it
                           # as the other team; then the teams swap. A multiple of save_every.
   first_team: red         # Learns in the first phase.
-  pool_checkpoints: 20    # Opponents: one of the last pool_checkpoints checkpoints (either team's) saved up to
+  pool_checkpoints: 200   # Opponents: one of the last pool_checkpoints checkpoints (either team's) saved up to
                           # the phase's start, at random per episode.
-  init: null  # null: untrained network. Else a run's latest.pt: its weights,
+  init: checkpoints/2026-12-15-01-15-58/latest.pt  # null: untrained network. Else a run's latest.pt: its weights,
                           # optimizer and checkpoints (copied); episodes continue from its episode.
   lr: 0.01
   momentum: 0.9

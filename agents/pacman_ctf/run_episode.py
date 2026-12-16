@@ -9,13 +9,14 @@ from run_simulations import TEAMS, run_simulations
 
 
 def run_episode(model, env, num_simulations=800, teams=TEAMS, gamma=1.0, normalize_q=False, opponent=None,
-                opponent_search=True):
+                opponent_search=True, role_noise=0):
     """model: the network (model.Net). env: BilevelEnvWrapper over pacman_ctf with end_reward_only.
     teams: the teams that search with model (see run_simulations); the other team plays random legal actions,
     or, given opponent (a network), plays with it: it searches too, and moves from its search with opponent_search,
     else from its policy.
     Only the teams' agents are in the experience.
     gamma: discount per step. normalize_q: MuZero-style Q rescaling in the search (run_simulations).
+    role_noise: share of noise in the teams' priors at the role choice (root_noise in run_simulations).
     Returns the experience: one dict per step (the first is the role choice) with the network input x (one per
     team, keyed by its agent 0) and, keyed by agent, pi and P (searching teams' agents only), mask, and z (the agent's game result:
     +1 win, -1 loss, 0 tie, times gamma^k at the step k steps before the end); and V (network value,
@@ -46,7 +47,8 @@ def run_episode(model, env, num_simulations=800, teams=TEAMS, gamma=1.0, normali
                  for t in observed}
         masks = {a: infos[a]["action_mask"] for a in env.agents}
         pi, P, V, actions = run_simulations(model, env, x, masks, total_food, max_time, num_simulations, teams,
-                                            gamma, normalize_q, opponent, opponent_search)
+                                            gamma, normalize_q, opponent, opponent_search,
+                                            role_noise if choosing else 0)
         x = {f"{t}_0": x[f"{t}_0"] for t in teams}  # Training samples: the teams only, one input per team.
         experience.append({"x": x, "mask": masks, "pi": pi, "P": P, "V": V})
 

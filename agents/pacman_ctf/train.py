@@ -94,7 +94,7 @@ def play(task):
     env, map_name = make_env(random.choice(game["maps"]), game["max_steps"], game.get("random_max_size"))
     start = time.time()
     experience = run_episode(_model, env, search["simulations"], (team,), search["gamma"], search["normalize_q"],
-                             _opponent, search["opponent_search"])  # Sets eval mode.
+                             _opponent, search["opponent_search"], role_noise=search.get("role_noise", 0))  # Sets eval mode.
     stats = episode_stats(experience, env) | {"team": team, "opponent": Path(opponent_path).stem, "map": map_name,
                                               "secs": round(time.time() - start, 1)}
     return to_samples(experience), stats

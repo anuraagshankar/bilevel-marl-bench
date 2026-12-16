@@ -12,6 +12,7 @@ from utils import MinMaxScaler
 
 TEAMS = ("blue", "red")
 C_PUCT = 1.25
+NOISE_ALPHA = 1.0  # Dirichlet parameter of the root noise; 1: uniform over the distributions.
 
 
 def key(x):
@@ -77,6 +78,14 @@ def random_actions(masks, teams):
     return {a: int(np.random.choice(np.flatnonzero(m))) for a, m in masks.items() if a.rsplit("_", 1)[0] not in teams}
 
 
+def add_noise(P, masks, share):
+    """P (2, 5) with a share of Dirichlet noise over each agent's valid actions, as at AlphaZero's root."""
+    noise = np.zeros_like(P)
+    for row, m in zip(noise, masks):
+        row[np.flatnonzero(m)] = np.random.dirichlet([NOISE_ALPHA] * int(np.sum(m)))
+    return (1 - share) * P + share * noise
+
+
 def sample(p):
     """An action sampled from p (normalized in float64: float32 sums can be off for np.random.choice)."""
     p = np.asarray(p, dtype=np.float64)
@@ -84,7 +93,7 @@ def sample(p):
 
 
 def run_simulations(model, env, obs, masks, total_food, max_time, num_simulations=800, teams=TEAMS, gamma=1.0,
-                    normalize_q=False, opponent=None, opponent_search=True):
+                    normalize_q=False, opponent=None, opponent_search=True, root_noise=0):
     """model: the network (model.Net). env: a copy of the environment at the current state.
     obs: current builder (transformed) observations from build_observation (or build_initial_observation
     at the role step), not the env's, keyed by agent; only agent 0 of teams (and of the other team, given
@@ -98,6 +107,8 @@ def run_simulations(model, env, obs, masks, total_food, max_time, num_simulation
     network's policy at the root.
     gamma: discount per step (joint move): a value or reward d steps below a node counts gamma^d there.
     normalize_q: rescale Q to [0, 1] in PUCT by the smallest and largest Q in the team's tree (MinMaxScaler).
+    root_noise: share of noise mixed into the root priors of teams (not the opponent's), so the search also tries
+    actions the network has ruled out. 0: none. The returned P is without it.
     Returns pi, P (teams' agents only), V and the joint action.
     """
     # Network per searching team.
@@ -130,6 +141,11 @@ def run_simulations(model, env, obs, masks, total_food, max_time, num_simulation
     # The root starts in every searching team's graph.
     for t in searching:
         add(t, root.keys[t], obs[f"{t}_0"], masks)
+    root_P = {t: cache[t][root.keys[t]][0] for t in searching}
+    if root_noise:
+        for t in teams:
+            p, v = cache[t][root.keys[t]]
+            cache[t][root.keys[t]] = add_noise(p, (masks[f"{t}_0"], masks[f"{t}_1"]), root_noise), v
 
     for _ in range(num_simulations):
         state = root
@@ -179,7 +195,7 @@ def run_simulations(model, env, obs, masks, total_food, max_time, num_simulation
     pi, P, actions = {}, {}, random_actions(masks, searching)
     for t in searching:
         k = key(obs[f"{t}_0"])
-        n, (p, _) = N[t][k], cache[t][k]
+        n, p = N[t][k], root_P[t]
         # Per agent: its visits, summed over the other agent's actions.
         pi[f"{t}_0"], pi[f"{t}_1"] = n.sum(1) / n.sum(), n.sum(0) / n.sum()
         if t in others and not opponent_search:
