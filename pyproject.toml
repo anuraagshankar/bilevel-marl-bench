@@ -12,6 +12,8 @@ dependencies = ["pettingzoo>=1.24", "pyyaml"]
 magent = ["magent2==0.3.4"]
 vmas = ["vmas==1.5.2", "gymnasium", "shimmy==2.0.1"]
 meltingpot = ["dm-meltingpot==2.4.1", "shimmy==2.0.1"]
+# The original Pacman contest, for agents/pacman_ctf/benchmark.py: the version both opponents were written for.
+pacman-contest = ["contest @ git+https://github.com/aig-upf/pacman-contest@bf5a7d6495bfc265851cbc35313e878850d04b68", "frozendict"]
 all = ["bilevel-marl-bench[magent,vmas,meltingpot]"]
 
 [tool.setuptools.package-data]

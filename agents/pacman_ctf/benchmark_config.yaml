@@ -1,0 +1,10 @@
+# Benchmark against other contest teams, read by benchmark.py. Paths are relative to this folder.
+
+agent: contest_agent.py   # The team to evaluate: a file with the contest's create_team, like its my_team.py.
+agent_options:            # Passed to its create_team.
+  checkpoint: checkpoints/2026-12-15-01-15-58/episode_3500.pt
+
+opponents: [capman, pacman_agent] # Folders in opponents/, each with a my_team.py.
+map_sizes: [[20, 7], [20, 8], [20, 15], [32, 10], [18, 20], [32, 16]] # Random maps (width, height).
+games: 4                  # Per opponent, map size and side. Both sides and all opponents get the same maps.
+workers: 16               # Parallel games.
