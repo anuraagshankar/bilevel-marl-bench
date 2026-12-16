@@ -295,4 +295,23 @@
   \includegraphics[width=\linewidth]{checkpoints/2026-12-14-14-32-57/plots/training_stats.png}
 \end{center}
 
+\bigskip\hrule
+
+\datehead{15--16 December 2026}
+
+\begin{itemize}
+  \item Model trained from scratch so that it can generalize on all maps
+  \item Training done incrementally: started from small maps, then bigger and bigger ones
+  \item Reason: starting with the bigger maps, almost all games could end in a draw; with no winner, training stalls
+  \item Training lasted 5000 episodes (almost two days, 15 and 16 December)
+  \item Agents definitely learning, but very slowly
+  \item After 5000 episodes, they still do not beat the benchmark agents: they beat them only about 2--5\% of the time
+  \item Benchmark agents: the agents Ashwin and I submitted during the Pac-Man contest
+  \item Given the time, search does not seem to be the answer
+  \item Some instability while learning: win rates suddenly drop very heavily; reason not clear yet
+  \item Jaxcalibur (Pok\'emon agent): no search during training, since it requires a lot more compute; trained without search using PPO
+  \item For testing, he does use search, up to a depth of 4 ($\sim$2 turns ahead)
+  \item Possible next step: train without search using PPO
+\end{itemize}
+
 \end{document}
