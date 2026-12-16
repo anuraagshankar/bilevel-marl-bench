@@ -314,4 +314,50 @@
   \item Possible next step: train without search using PPO
 \end{itemize}
 
+\bigskip\hrule
+
+\datehead{16 December 2026 (night)}
+
+\begin{itemize}
+  \item New branch \texttt{2026-12-16-jax-ppo-pacman}: PPO + GAE with self-play and no search, based on Jaxcalibur
+  \item Network: transformer with 1.2M parameters; it sees a set of tokens, not a grid, so the same weights work on every map size
+  \item Input tokens:
+  \begin{itemize}
+    \item One per open cell, 8 numbers (0 or 1): food we can eat, food they can eat, capsule we can eat, capsule they can eat, agent 0, agent 1, opponent 0, opponent 1
+    \item Walls and padding get no token: a missing cell is a wall
+    \item Row and column of a cell come in through the positional embedding (2D RoPE); the other tokens have no position
+    \item One per agent of my team, 9 numbers: is\_pacman, scared timer, num carrying, num returned, role one-hot
+    \item One per opponent, 6 numbers: is\_pacman, scared timer, num carrying, num returned, noisy distance from each of our two agents
+    \item One for the game, 2 numbers: score, time left
+    \item Each kind of token has its own linear layer to 128 numbers
+  \end{itemize}
+  \item Output, read from the last five tokens:
+  \begin{itemize}
+    \item Agent tokens: 5 action logits each, masked to the valid actions
+    \item Opponent tokens: prediction of each opponent's next action (Jaxcalibur: made the bot substantially stronger)
+    \item Game token: value of the state
+  \end{itemize}
+  \item Role choice: the environment hides the game, so the network sees nothing of the map (all inputs 0, no cell tokens)
+  \item Opponent positions and noisy distances follow the original contest: a position is given only if the opponent is within 5 cells of one of our agents
+  \item Board rotated by 180$^\circ$ for blue, so home is always on the left; no team color needed any more
+  \item Reward: $+1$ win, $-1$ loss, 0 draw, only at the end; no discount
+  \item Self-play: the current network plays both teams, and both teams' steps are trained on, each with its own reward
+  \item Optional (\texttt{previous\_opponents}): play against one of the last 20 checkpoints; then only the current network's steps are trained on
+  \item Speed: about 6 s per update (20 games) on the two smallest maps, around 12{,}000 games per hour; before these changes, an estimated 205 s per update, with all maps padded to $46 \times 26$
+  \begin{itemize}
+    \item Fewer tokens: about 80 instead of 1201 on the smallest maps
+    \item 2 epochs instead of 4, minibatch 256 instead of 64, 20 workers instead of 10
+  \end{itemize}
+  \item Random play: about 25\% of games have a winner on the two smallest maps ($20 \times 7$, $20 \times 8$), almost none on most bigger ones
+  \item Episode length kept at 1200: with 600, only about 5\% of random games have a winner
+  \item Plan: train on the two smallest maps first; every now and then check how often bigger maps have a winner, then add them
+  \item \texttt{evaluate\_ppo.py}: plays a checkpoint against an older one (is it improving?) or against itself (how many games have a winner?)
+  \item Possible issue: passive play, since a draw is safer than attacking
+  \begin{itemize}
+    \item Check: play against the untrained checkpoint; mostly draws would mean passive play
+    \item Possible fixes: small penalty for a draw, or previous checkpoints as opponents
+  \end{itemize}
+  \item No real training run yet
+\end{itemize}
+
 \end{document}

@@ -1,30 +1,27 @@
-"""Transformer over the observation grid: one token per cell, the cell's channels as its features, plus five learned
-tokens that read the grid and give the outputs: one per agent (its action logits), one per opponent (its predicted
-next action's logits) and one for the value.
-Pre-RMSNorm blocks, 2D rotary position encoding on the cells (relative, so any map size), and attention masked to the
-play area: the padding outside the map is invisible, so the same network plays on every map size."""
+"""Transformer over the map's open cells, one token each (what is on the cell), plus five tokens that hold everything
+else and give the outputs: one per agent (its state; its action logits), one per opponent (its state; its predicted
+next action's logits) and one for the game (score, time; the value). Each kind of token has its own linear
+embedding; the five also have a learned vector each, which tells them apart.
+Walls get no token: a missing cell is a wall. Pre-RMSNorm blocks and 2D rotary position encoding from each cell's row
+and column (relative), so the same network plays on every map size."""
 
 import torch
 import torch.nn.functional as F
 from torch import nn
 
-CHANNELS = 38
-PLAY_AREA = 37  # Channel of x (observation_builder): 1 inside the map, 0 in padding.
+CELL, AGENT, OPPONENT, GAME = 8, 9, 6, 2  # Inputs per kind of token: see team_input in train_ppo.py.
 DIM, HEADS, LAYERS, MLP = 128, 4, 6, 4 * 128
 ACTIONS, AGENTS = 5, 2
 OUTPUT_TOKENS = 2 * AGENTS + 1  # Agent 0, agent 1, opponent 0, opponent 1, value.
 ROPE_BASE = 100.0  # Small: the grid is at most a few dozen cells per axis.
 
 
-def rope_angles(height, width, head_dim, device):
-    """Rotation angles, (OUTPUT_TOKENS + height * width, head_dim // 2): for a cell, the first half from its row and
-    the second from its column; 0 (no rotation) for the output tokens, which have no position."""
+def rope_angles(cells, head_dim):
+    """Rotation angles, (B, OUTPUT_TOKENS + N, head_dim // 2), of cells (B, N, 2): for a cell, the first half from its
+    row and the second from its column; 0 (no rotation) for the output tokens, which have no position."""
     quarter = head_dim // 4
-    freqs = ROPE_BASE ** (-torch.arange(quarter, device=device) / quarter)
-    rows, cols = torch.meshgrid(torch.arange(height, device=device), torch.arange(width, device=device),
-                                indexing="ij")
-    cells = torch.cat([rows.reshape(-1, 1) * freqs, cols.reshape(-1, 1) * freqs], -1)
-    return torch.cat([torch.zeros(OUTPUT_TOKENS, 2 * quarter, device=device), cells])
+    freqs = ROPE_BASE ** (-torch.arange(quarter, device=cells.device) / quarter)
+    return F.pad((cells[..., None] * freqs).flatten(2), (0, 0, OUTPUT_TOKENS, 0))
 
 
 def rotate(x, cos, sin):
@@ -62,7 +59,8 @@ class Block(nn.Module):
 class Net(nn.Module):
     def __init__(self):
         super().__init__()
-        self.embed = nn.Linear(CHANNELS, DIM)
+        self.embed_cell, self.embed_agent = nn.Linear(CELL, DIM), nn.Linear(AGENT, DIM)
+        self.embed_opponent, self.embed_game = nn.Linear(OPPONENT, DIM), nn.Linear(GAME, DIM)
         self.output_tokens = nn.Parameter(torch.randn(OUTPUT_TOKENS, DIM) * 0.02)
         self.blocks = nn.ModuleList(Block() for _ in range(LAYERS))
         self.norm = nn.RMSNorm(DIM)
@@ -70,18 +68,20 @@ class Net(nn.Module):
         self.opponent = nn.Linear(DIM, ACTIONS)  # Shared by the opponent tokens.
         self.value = nn.Linear(DIM, 1)
 
-    def forward(self, x, mask):
-        """x: (B, CHANNELS, H, W), any H and W. mask: (B, 2, 5), 1 for valid actions, per agent.
+    def forward(self, x, cells, units, mask):
+        """x: (B, N, CELL), what is on each map's open cells. cells: (B, N, 2), their rows and columns; -1 for the
+        filler of maps with fewer than N, which is invisible. units: (B, 5, AGENT), inputs of the output tokens, in
+        their order; opponents and game use the first OPPONENT and GAME. mask: (B, 2, 5), 1 for valid actions.
         Returns logits (B, 4, 5), one softmax per row: agent 0, agent 1 (masked to valid actions), then opponent 0,
         opponent 1 (their predicted next actions; unmasked, as their valid actions are not always known);
         value (B,)."""
-        B, _, H, W = x.shape
-        cells = x.flatten(2).transpose(1, 2)  # (B, H * W, CHANNELS)
-        h = torch.cat([self.output_tokens.expand(B, -1, -1), self.embed(cells)], 1)
-        # Keys a token may attend to: the output tokens and the play area's cells.
-        attend = torch.cat([torch.ones(B, OUTPUT_TOKENS, dtype=torch.bool, device=x.device),
-                            cells[..., PLAY_AREA] > 0], 1)[:, None, None, :]
-        angles = rope_angles(H, W, DIM // HEADS, x.device)
+        units = torch.cat([self.embed_agent(units[:, :AGENTS]),
+                           self.embed_opponent(units[:, AGENTS:2 * AGENTS, :OPPONENT]),
+                           self.embed_game(units[:, 2 * AGENTS:, :GAME])], 1)
+        h = torch.cat([units + self.output_tokens, self.embed_cell(x)], 1)
+        # Keys a token may attend to: the output tokens and the cells, not the filler.
+        attend = F.pad(cells[..., 0] >= 0, (OUTPUT_TOKENS, 0), value=True)[:, None, None, :]
+        angles = rope_angles(cells, DIM // HEADS)[:, None]  # Same for every head.
         cos, sin = angles.cos(), angles.sin()
         for block in self.blocks:
             h = block(h, cos, sin, attend)
@@ -94,5 +94,6 @@ class Net(nn.Module):
 if __name__ == "__main__":
     net = Net()
     print("parameters:", sum(p.numel() for p in net.parameters()))
-    logits, value = net(torch.randn(2, CHANNELS, 20, 32), torch.ones(2, AGENTS, ACTIONS))
+    logits, value = net(torch.randn(2, 70, CELL), torch.randint(20, (2, 70, 2)),
+                        torch.randn(2, OUTPUT_TOKENS, AGENT), torch.ones(2, AGENTS, ACTIONS))
     print("policy:", torch.softmax(logits, -1), "\nvalue:", value)

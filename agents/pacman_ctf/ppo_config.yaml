@@ -3,17 +3,17 @@
 game:
   maps: [random]          # Preset map names or "random"; one is picked per episode. random: a new maze each episode,
                           # of a random preset map's size (except test's), out of those that fit input_size.
-  random_max_size: null     # Random maps only up to this size (height, width). null: all sizes that fit input_size.
-  input_size: [26, 46]    # Observation grid (height, width) the maps are padded to: must fit the maps. The network
-                          # masks the padding, so any size works with the same weights.
+  random_max_size: [8, 20]  # Random maps only up to this size (height, width). null: all sizes that fit input_size.
+  input_size: [26, 46]    # Largest map drawn (height, width). The network only gets the map's open cells, so its
+                          # weights don't depend on this.
   max_steps: 1200         # Total moves over the 4 agents (env default 1200).
 
 ppo:
   gamma: 1.0              # Discount per step: none.
   lambda: 0.95            # GAE.
   clip: 0.2               # Ratio clipping.
-  epochs: 4               # Passes over each update's samples.
-  minibatch: 64           # Samples per gradient step.
+  epochs: 2               # Passes over each update's samples.
+  minibatch: 256          # Samples per gradient step.
   lr: 3.0e-4              # Adam.
   max_grad_norm: 0.5
   value_coef: 0.5         # Value loss weight.
@@ -25,14 +25,14 @@ ppo:
 training:
   episodes_per_update: 20 # Episodes played with the same weights before each update.
   updates: 100000         # Last update number.
-  previous_opponents: false # Opponent: false, the current network (both teams' moves from one forward pass); true, one
-                          # of the last pool_checkpoints checkpoints, at random per episode. Either way it is frozen:
-                          # only the learning team's steps are trained on.
+  previous_opponents: false # Opponent: false, the current network, and both teams' steps are trained on; true, one of
+                          # the last pool_checkpoints checkpoints, at random per episode, and only the current
+                          # network's steps are trained on.
   pool_checkpoints: 20    # With previous_opponents.
   device: auto            # Training: auto, mps if available, else cpu. The workers play on cpu.
 
 parallel:
-  workers: 10             # Episode processes.
+  workers: 20             # Episode processes.
   hours: 48               # Time budget: no new updates after this; final.pt is saved.
 
 checkpoints:
