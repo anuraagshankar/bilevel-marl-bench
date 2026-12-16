@@ -1,7 +1,7 @@
 """PPO with GAE: worker processes play episodes in parallel with the latest weights; the main process computes the
 advantages, takes the gradient steps and publishes the new weights for the next episodes.
 In each episode one team learns (blue in even episodes, red in odd ones) against a frozen opponent: the current
-network, or with pool_checkpoints > 0 one of the last checkpoints. Only the learning team's steps are trained on.
+network, or with previous_opponents one of the last checkpoints. Only the learning team's steps are trained on.
 Parameters: ppo_config.yaml.
 
     python train_ppo.py                                         # Fresh run.
@@ -42,14 +42,14 @@ def team_input(obs, infos, team, choosing, total_food, max_time):
     return x, mask
 
 
-def act(model, x, mask):
-    """Samples the team's actions (2,) from the network's policy; returns them, their joint log-probability and
-    the value."""
+def act(model, xs, masks):
+    """Samples teams' actions from the network's policy, in one forward pass. xs, masks: one per team.
+    Returns, per team: actions (2,), their joint log-probability and the value."""
     with torch.no_grad():
-        logits, value = model(torch.as_tensor(x)[None], torch.as_tensor(mask)[None])
-    dist = Categorical(logits=logits[0, :AGENTS])
+        logits, values = model(torch.as_tensor(np.stack(xs)), torch.as_tensor(np.stack(masks)))
+    dist = Categorical(logits=logits[:, :AGENTS])
     actions = dist.sample()
-    return actions.numpy(), dist.log_prob(actions).sum().item(), value.item()
+    return actions.numpy(), dist.log_prob(actions).sum(-1).numpy(), values.numpy()
 
 
 def play_episode(model, opponent, env, team):
@@ -65,8 +65,13 @@ def play_episode(model, opponent, env, team):
     steps, choosing, done = [], True, False
     while not done:
         x, mask = team_input(obs, infos, team, choosing, total_food, max_time)
-        actions, logp, value = act(model, x, mask)
-        opponent_actions, _, _ = act(opponent, *team_input(obs, infos, other, choosing, total_food, max_time))
+        other_x, other_mask = team_input(obs, infos, other, choosing, total_food, max_time)
+        if opponent is model:  # The current network: both teams in one forward pass.
+            actions, logp, value = act(model, [x, other_x], [mask, other_mask])
+        else:
+            actions, logp, value = (np.concatenate(r) for r in
+                                    zip(act(model, [x], [mask]), act(opponent, [other_x], [other_mask])))
+        (actions, opponent_actions), logp, value = actions, float(logp[0]), float(value[0])
         joint = ({f"{team}_{i}": int(actions[i]) for i in range(AGENTS)}
                  | {f"{other}_{i}": int(opponent_actions[i]) for i in range(AGENTS)})
         obs, rewards, terms, truncs, infos = env.step(joint)
@@ -175,11 +180,12 @@ def learn(model, opt, data, ppo, device):
 
 
 def publish(model, run):
-    """Writes the weights the workers read (live) with the opponent pool: the last pool_checkpoints checkpoints
-    (update_N.pt) saved so far; none with 0, so that the workers play the current network."""
-    k = CONFIG["training"]["pool_checkpoints"]
+    """Writes the weights the workers read (live) with the opponent pool: with previous_opponents, the last
+    pool_checkpoints checkpoints (update_N.pt) saved so far; else none, so that the workers play the current
+    network."""
+    training = CONFIG["training"]
     saved = sorted(run.glob("update_*.pt"), key=lambda f: int(f.stem.split("_")[1]))
-    opponents = [str(f) for f in saved[-k:]] if k else []
+    opponents = [str(f) for f in saved[-training["pool_checkpoints"]:]] if training["previous_opponents"] else []
     save({"model": model.state_dict(), "opponents": opponents}, run / CONFIG["checkpoints"]["live"])
 
 
