@@ -90,7 +90,8 @@ def act(model, inputs):
 def play_episode(model, opponent, env, team):
     """One episode: team plays with model, the other team with opponent. Returns the steps of each team that plays with
     model: team's, then the other's if opponent is model. A step (the first is the role choice): the team's input,
-    actions, logp, value, reward, and its opponents' actions, the labels of the opponent heads (all in its view)."""
+    actions, logp, value, reward, its opponents' actions, the labels of the opponent heads (all in its view), and the
+    map's size (height, width)."""
     teams = (team, TEAMS[1 - TEAMS.index(team)])
     game = env.unwrapped
     obs, infos = env.reset()
@@ -112,7 +113,8 @@ def play_episode(model, opponent, env, team):
         for k, steps in enumerate(episodes):
             steps.append(inputs[k] | {"actions": actions[k], "logp": float(logp[k]), "value": float(value[k]),
                                       "reward": rewards[f"{teams[k]}_0"],
-                                      "opponent_actions": turn(moves[1 - k], teams[k], choosing)})
+                                      "opponent_actions": turn(moves[1 - k], teams[k], choosing),
+                                      "size": grid.shape[1:]})
         choosing = False
         done = any(terms.values()) or any(truncs.values())
     return episodes
@@ -174,13 +176,14 @@ def collate(episodes, ppo):
             "actions": np.stack([s["actions"] for s in steps]),
             "logp": np.array([s["logp"] for s in steps], np.float32),
             "opponent_actions": np.stack([s["opponent_actions"] for s in steps]),
+            "size": np.array([s["size"] for s in steps]),
             "adv": (adv - adv.mean()) / (adv.std() + 1e-8), "ret": ret}
 
 
 def minibatch(data, idx, device):
     """The samples idx as tensors; x and cells are padded to the longest sample (cells with -1: see Net.forward)."""
     pad = lambda k, value: pad_sequence([torch.as_tensor(data[k][i]) for i in idx], True, value)
-    b = {k: torch.as_tensor(v[idx]) for k, v in data.items() if k not in ("x", "cells")}
+    b = {k: torch.as_tensor(v[idx]) for k, v in data.items() if k not in ("x", "cells", "size")}
     return {k: v.to(device) for k, v in (b | {"x": pad("x", 0), "cells": pad("cells", -1)}).items()}
 
 
@@ -208,13 +211,17 @@ def loss_fn(model, b, ppo):
 
 
 def learn(model, opt, data, ppo, device):
-    """PPO epochs over the update's samples, in random minibatches. Returns the mean losses."""
+    """PPO epochs over the update's samples, in minibatches of one map size each (less filler), in random order.
+    Returns the mean losses."""
     model.train()
     n, losses = len(data["adv"]), []
     for _ in range(ppo["epochs"]):
-        perm = np.random.permutation(n)
-        for i in range(0, n, ppo["minibatch"]):
-            loss, parts = loss_fn(model, minibatch(data, perm[i:i + ppo["minibatch"]], device), ppo)
+        # By map size, shuffled within each size, so that a minibatch mixes the games of its size. Not by open cells:
+        # mazes of a size differ in them, and a minibatch would hold only a game or two.
+        order = np.lexsort((np.random.rand(n), data["size"][:, 1], data["size"][:, 0]))
+        batches = [order[i:i + ppo["minibatch"]] for i in range(0, n, ppo["minibatch"])]
+        for idx in np.random.permutation(len(batches)):
+            loss, parts = loss_fn(model, minibatch(data, batches[idx], device), ppo)
             opt.zero_grad()
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), ppo["max_grad_norm"])

@@ -3,7 +3,7 @@
 game:
   maps: [random]          # Preset map names or "random"; one is picked per episode. random: a new maze each episode,
                           # of a random preset map's size (except test's), out of those that fit input_size.
-  random_sizes: [[20, 7], [20, 8], [20, 15], [32, 10], [18, 20], [36, 14], [38, 13]] # (width, height) of random maps.
+  random_sizes: [[20, 7], [20, 8], [20, 15]] # (width, height) of random maps, drawn uniformly.
                           # null: all sizes that fit input_size.
   input_size: [26, 46]    # Largest map drawn (height, width). The network only gets the map's open cells, so its
                           # weights don't depend on this.

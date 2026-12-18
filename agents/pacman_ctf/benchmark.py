@@ -31,8 +31,8 @@ sys.path.append(contest.__path__[0])  # Teams may also import the contest's modu
 
 
 def play(task):
-    """One game. Returns the opponent, our side, our score margin and, if a team crashed or ran out of time, its
-    output."""
+    """One game. Returns a dict: the opponent, our side, the map size and seed, our score margin, the moves played (over
+    the 4 agents), whether we moved first and, if a team crashed or ran out of time, its output."""
     config, opponent, side, size, seed = task
     layout = Layout("random", _random_layout(seed, size).layout_text)
     random.seed(seed)
@@ -51,7 +51,9 @@ def play(task):
         game.run()
     score = game.state.data.score  # Positive: red ahead. A team that crashed or ran out of time loses by 1.
     error = "".join(o.getvalue()[-2000:] for o in game.agent_output) if game.agent_crashed else None
-    return opponent, side, score if side == "red" else -score, error
+    return {"opponent": opponent, "side": side, "size": list(size), "seed": seed,
+            "margin": score if side == "red" else -score, "moves": len(game.move_history),
+            "we_first": (game.starting_index % 2 == 0) == (side == "red"), "error": error}  # Red: even indices.
 
 
 def main():
@@ -62,10 +64,11 @@ def main():
     results = []
     # A new process per game: teams may keep data of the last game in their modules.
     with mp.get_context("spawn").Pool(config["workers"], maxtasksperchild=1) as pool:
-        for opponent, side, margin, error in pool.imap_unordered(play, tasks):
-            results.append((opponent, side, margin))
-            if error is not None:
-                print(f"{'our team' if margin < 0 else opponent} crashed or ran out of time:\n{error}", file=sys.stderr)
+        for r in pool.imap_unordered(play, tasks):
+            results.append((r["opponent"], r["side"], r["margin"]))
+            if r["error"] is not None:
+                print(f"{'our team' if r['margin'] < 0 else r['opponent']} crashed or ran out of time:\n{r['error']}",
+                      file=sys.stderr)
     print(f"{config['agent']} {config['agent_options']}")
     for opponent in config["opponents"]:
         for sides in (("red",), ("blue",), ("red", "blue")):
