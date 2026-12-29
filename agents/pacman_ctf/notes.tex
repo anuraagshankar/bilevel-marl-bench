@@ -318,9 +318,19 @@
 
 \datehead{16 December 2026 (night)}
 
+\section{Methodology}
+
 \begin{itemize}
   \item New branch \texttt{2026-12-16-jax-ppo-pacman}: PPO + GAE with self-play and no search, based on Jaxcalibur
-  \item Network: transformer with 1.2M parameters; it sees a set of tokens, not a grid, so the same weights work on every map size
+  \item Self-play: the current network plays both teams, and both teams' steps are trained on, each with its own reward
+  \item Optional (\texttt{previous\_opponents}): play against one of the last 20 checkpoints; then only the current network's steps are trained on
+  \item Reward: $+1$ win, $-1$ loss, 0 draw, only at the end; no discount
+\end{itemize}
+
+\section{State / observation representation}
+
+\begin{itemize}
+  \item The network sees a set of tokens, not a grid, so the same weights work on every map size
   \item Input tokens:
   \begin{itemize}
     \item One per open cell, 8 numbers (0 or 1): food we can eat, food they can eat, capsule we can eat, capsule they can eat, agent 0, agent 1, opponent 0, opponent 1
@@ -329,25 +339,45 @@
     \item One per agent of my team, 9 numbers: is\_pacman, scared timer, num carrying, num returned, role one-hot
     \item One per opponent, 6 numbers: is\_pacman, scared timer, num carrying, num returned, noisy distance from each of our two agents
     \item One for the game, 2 numbers: score, time left
-    \item Each kind of token has its own linear layer to 128 numbers
   \end{itemize}
-  \item Output, read from the last five tokens:
+  \item Opponent positions and noisy distances follow the original contest: a position is given only if the opponent is within 5 cells of one of our agents
+  \item Board rotated by 180$^\circ$ for blue, so home is always on the left; no team color needed any more
+  \item Role choice: the environment hides the game, so the network sees nothing of the map (all inputs 0, no cell tokens)
+\end{itemize}
+
+\section{Output representation}
+
+\begin{itemize}
+  \item Read from the last five tokens:
   \begin{itemize}
     \item Agent tokens: 5 action logits each, masked to the valid actions
     \item Opponent tokens: prediction of each opponent's next action (Jaxcalibur: made the bot substantially stronger)
     \item Game token: value of the state
   \end{itemize}
-  \item Role choice: the environment hides the game, so the network sees nothing of the map (all inputs 0, no cell tokens)
-  \item Opponent positions and noisy distances follow the original contest: a position is given only if the opponent is within 5 cells of one of our agents
-  \item Board rotated by 180$^\circ$ for blue, so home is always on the left; no team color needed any more
-  \item Reward: $+1$ win, $-1$ loss, 0 draw, only at the end; no discount
-  \item Self-play: the current network plays both teams, and both teams' steps are trained on, each with its own reward
-  \item Optional (\texttt{previous\_opponents}): play against one of the last 20 checkpoints; then only the current network's steps are trained on
-  \item Speed: about 6 s per update (20 games) on the two smallest maps, around 12{,}000 games per hour; before these changes, an estimated 205 s per update, with all maps padded to $46 \times 26$
+\end{itemize}
+
+\section{Network architecture}
+
+\begin{itemize}
+  \item Transformer with 1.2M parameters
+  \item Each kind of token has its own linear layer to 128 numbers
+\end{itemize}
+
+\section{Speed}
+
+\begin{itemize}
+  \item About 6 s per update (20 games) on the two smallest maps, around 12{,}000 games per hour; before these changes, an estimated 205 s per update, with all maps padded to $46 \times 26$
+  \item Changes:
   \begin{itemize}
     \item Fewer tokens: about 80 instead of 1201 on the smallest maps
     \item 2 epochs instead of 4, minibatch 256 instead of 64, 20 workers instead of 10
   \end{itemize}
+  \item Bigger maps make training slower: attention's cost grows with the square of the number of input tokens, so training time grows roughly quadratically with the map size
+\end{itemize}
+
+\section{Training plan}
+
+\begin{itemize}
   \item Random play: about 25\% of games have a winner on the two smallest maps ($20 \times 7$, $20 \times 8$), almost none on most bigger ones
   \item Episode length kept at 1200: with 600, only about 5\% of random games have a winner
   \item Plan: train on the two smallest maps first; every now and then check how often bigger maps have a winner, then add them
@@ -357,7 +387,90 @@
     \item Check: play against the untrained checkpoint; mostly draws would mean passive play
     \item Possible fixes: small penalty for a draw, or previous checkpoints as opponents
   \end{itemize}
-  \item No real training run yet
+\end{itemize}
+
+\section{Results}
+
+\begin{itemize}
+  \item One update $\approx$ 20 episodes
+  \item After 1500 updates on the smaller maps, the agents learn quite well: they beat the benchmark agents about 50--55\% of the time
+  \item Then scaled to the other, bigger maps: the agents kept improving, but not as much, and the improvement tapered off
+  \item After 5000 updates the agents do well, but the improvement is not as evident as on the smaller maps
+\end{itemize}
+
+\bigskip\hrule
+
+\datehead{17 December 2026}
+
+\begin{itemize}
+  \item Decided to focus only on the small map
+  \item Trained for about 5 hours: about 6400 updates, around 130{,}000 episodes
+  \item After training, the model beats both benchmark agents very comfortably, about 8 out of 10 times
+  \item Next: see how to scale this
+\end{itemize}
+
+\bigskip\hrule
+
+\datehead{17 December 2026 (night)}
+
+\begin{itemize}
+  \item First training launched with two of the bigger maps: $20 \times 15$ and $32 \times 10$
+  \item Intuitive issue: similar area, but two very different rectangles; $32 \times 10$ is a lot more oblong
+  \item When training starts on bigger maps, the win rate on the smaller ones also drops
+  \item Learning on these two maps together did improve the agent, but only a little
+  \item Third iteration: $32 \times 10$ dropped altogether; trained only on the two smaller maps plus $20 \times 15$
+  \item After 9 hours of training:
+  \begin{itemize}
+    \item Roughly 40\% win rate against the benchmark agents
+    \item All the win rate previously had on the smaller maps recovered
+  \end{itemize}
+  \item The drop on the smaller maps when training starts on bigger ones is recovered with longer training
+  \item In 9 hours of training, an agent that does decently well against the benchmarks
+  \item Seems like something that will be solved by just training for longer
+\end{itemize}
+
+\bigskip\hrule
+
+\datehead{18 December 2026}
+
+\begin{enumerate}
+  \item Train for longer (last point of 17 December night):
+  \begin{itemize}
+    \item Trained for 4 hours
+    \item Did not work: the agents did not really learn anything
+  \end{itemize}
+  \item Train only on the $20 \times 15$ map, for 4 hours:
+  \begin{itemize}
+    \item The two small maps discarded
+    \item A little improvement: we now beat the benchmark agents more often than they beat us (win rate above 50\%)
+  \end{itemize}
+  \item Train on a bigger map, $18 \times 20$, instead of $20 \times 15$, for 9 hours (18 December night):
+  \begin{itemize}
+    \item Epochs reduced to 1 per update: less training per update, so more episodes can be run
+    \item Result: the agent comfortably beats the benchmark agents on all four maps ($20 \times 7$, $20 \times 8$, $20 \times 15$, $18 \times 20$), about 80\% to 20\%
+  \end{itemize}
+\end{enumerate}
+
+\begin{notebox}
+\textbf{Note:} on the preset map of size $20 \times 15$ (\texttt{medium}), the agent does pretty badly
+\begin{itemize}
+  \item On manual inspection: the map's spawn point is a little weird to get out of
+  \item The agent possibly never sees such a spawn in the random maps
+  \item Possibly worth mixing the preset maps into the random map generation
+\end{itemize}
+\end{notebox}
+
+\bigskip\hrule
+
+\datehead{19 December 2026}
+
+\begin{itemize}
+  \item Random map generation now takes some inspiration from the preset maps
+  \item Random maps are generated in two ways:
+  \begin{enumerate}
+    \item Completely random, with no control
+    \item Take a small rectangle from one of the preset maps, paste it into the new map, and fill everything else randomly
+  \end{enumerate}
 \end{itemize}
 
 \end{document}
