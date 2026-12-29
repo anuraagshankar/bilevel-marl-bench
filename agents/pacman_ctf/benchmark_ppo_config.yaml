@@ -7,6 +7,8 @@ agent_options:
 
 opponents: [capman, pacman_agent]
 map_sizes: [[20, 7], [20, 8], [20, 15], [32, 10], [18, 20], [36, 14], [38, 13]]
+maps: [random]
 games: 4                  # Per opponent, map size and side.
 time_limits: false
 workers: 16
+replays: null

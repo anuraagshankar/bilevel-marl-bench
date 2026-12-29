@@ -7,6 +7,9 @@ agent_options:            # Passed to its create_team.
 
 opponents: [capman, pacman_agent] # Folders in opponents/, each with a my_team.py.
 map_sizes: [[20, 7], [20, 8], [20, 15], [32, 10], [18, 20], [32, 16]] # Random maps (width, height).
-games: 4                  # Per opponent, map size and side. Both sides and all opponents get the same maps.
+maps: [random]            # Map kinds, each played on every size: random (the contest's generator), inspired
+                          # (with parts of preset maps: maps.inspired_layout).
+games: 4                  # Per opponent, map size, map kind and side. Both sides and all opponents get the same maps.
 time_limits: false        # true: the contest's, per move: the third one over 1 s loses, as does any over 3 s.
 workers: 16               # Parallel games.
+replays: null             # A folder (relative to this one) to save every game in, for replay.py. null: none.

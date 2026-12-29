@@ -1,11 +1,12 @@
 """Plots of a train_ppo.py run, saved in its plots folder:
 training_stats.png: the learning curves, from train_log.jsonl.
 eval_curves.png: win and loss rates of each checkpoint (update_N.pt, and final.pt) against contest teams, one panel per
-opponent and map size, played as in benchmark.py (network policy, no search), on the same maps for every checkpoint,
-half as each team. Every game is kept in plots/eval.jsonl, one row each: a rerun only plays what is not there yet.
+opponent, map kind (random or inspired: benchmark.LAYOUTS) and map size, played as in benchmark.py (network policy, no
+search), on the same maps for every checkpoint, half as each team. Every game is kept in plots/eval.jsonl, one row
+each: a rerun only plays what is not there yet. Rows without a map kind are of random maps.
 
-    python plot_ppo.py checkpoints/<run> [--opponents capman pacman_agent] [--sizes 20x7 20x8] [--games 20]
-        [--every 500] [--start 6500]
+    python plot_ppo.py checkpoints/<run> [--opponents capman pacman_agent] [--sizes 20x7 20x8] [--maps random inspired]
+        [--games 20] [--every 500] [--start 6500]
 """
 
 import argparse
@@ -100,19 +101,22 @@ def checkpoints(run):
     return sorted(found.items())
 
 
-def evaluate(run, opponents, sizes, games, workers, every, start):
+def evaluate(run, opponents, sizes, kinds, games, workers, every, start):
     """Plays the games plots/eval.jsonl does not hold yet and adds them, one row per game (as benchmark.play returns
     it, with the update), so any other plot can be drawn from the file. A game's map seed comes from its size and
     number, so each checkpoint plays the same maps, whatever other sizes or how many games are asked for. Returns the
-    rows of these opponents, sizes and games, and of the checkpoints every keeps. every: only the checkpoints of updates
-    divisible by it, and final.pt. start: plays none of the updates below it (their rows are still returned)."""
+    rows of these opponents, sizes, map kinds and games, and of the checkpoints every keeps. every: only the checkpoints
+    of updates divisible by it, and final.pt. start: plays none of the updates below it (their rows are still
+    returned)."""
     log = run / "plots" / "eval.jsonl"
     rows = [json.loads(line) for line in open(log)] if log.exists() else []
-    key = lambda r: (r["update"], r["opponent"], r["side"], tuple(r["size"]), r["seed"])
+    for r in rows:
+        r.setdefault("map", "random")  # Rows from before map kinds.
+    key = lambda r: (r["update"], r["opponent"], r["side"], tuple(r["size"]), r["seed"], r["map"])
     done = {key(r) for r in rows}
     seeds = lambda size: [100000 * size[0] + 1000 * size[1] + g for g in range(games)]
-    wanted = [(o, side, size, seed) for o in opponents for side in ("red", "blue") for size in sizes
-              for seed in seeds(size)]
+    wanted = [(o, side, size, seed, kind) for o in opponents for side in ("red", "blue") for size in sizes
+              for seed in seeds(size) for kind in kinds]
     with mp.get_context("spawn").Pool(workers, maxtasksperchild=1) as pool:  # A new process per game, as benchmark.py.
         found = checkpoints(run)
         final = next((update for update, path in found if path.name == "final.pt"), None)
@@ -121,7 +125,7 @@ def evaluate(run, opponents, sizes, games, workers, every, start):
                 continue
             config = {"agent": "contest_agent_ppo.py", "agent_options": {"checkpoint": str(path.resolve())},
                       "time_limits": False}
-            tasks = [(config, *w) for w in wanted if key(dict(zip(("opponent", "side", "size", "seed"), w),
+            tasks = [(config, *w) for w in wanted if key(dict(zip(("opponent", "side", "size", "seed", "map"), w),
                                                                     update=update)) not in done]
             with open(log, "a") as f:
                 for r in pool.imap_unordered(play, tasks):
@@ -130,14 +134,14 @@ def evaluate(run, opponents, sizes, games, workers, every, start):
                     f.write(json.dumps(row) + "\n")
             if tasks:
                 print(f"update {update}: played {len(tasks)} games", flush=True)
-    wanted = {(o, side, tuple(size), seed) for o, side, size, seed in wanted}
-    return [r for r in rows if (r["opponent"], r["side"], tuple(r["size"]), r["seed"]) in wanted
+    wanted = {(o, side, tuple(size), seed, kind) for o, side, size, seed, kind in wanted}
+    return [r for r in rows if (r["opponent"], r["side"], tuple(r["size"]), r["seed"], r["map"]) in wanted
             and (r["update"] % every == 0 or r["update"] == final)]
 
 
-def eval_curves(run, rows, opponents, sizes, games):
-    fig, axes = plt.subplots(len(opponents), len(sizes), figsize=(8 * len(sizes), 5 * len(opponents) + 1.5),
-                             squeeze=False)
+def eval_curves(run, rows, opponents, sizes, kinds):
+    panels = [(o, kind) for o in opponents for kind in kinds]  # One row of panels each.
+    fig, axes = plt.subplots(len(panels), len(sizes), figsize=(8 * len(sizes), 5 * len(panels) + 1.5), squeeze=False)
     fig.subplots_adjust(top=1 - 1.65 / fig.get_figheight(), bottom=0.07, left=0.06, right=0.94, wspace=0.2, hspace=0.45)
     fig.text(0.06, 1 - 0.45 / fig.get_figheight(), f"Checkpoints against contest teams, run {run.name}", fontsize=16,
              weight="bold", color=INK)
@@ -149,11 +153,11 @@ def eval_curves(run, rows, opponents, sizes, games):
                         for a, b, s in parts)
     fig.text(0.06, 1 - 1.0 / fig.get_figheight(),
              f"Dashed lines: training resumed. Maps trained on, by update: {trained}", fontsize=10, color=SECONDARY)
-    for row_axes, opponent in zip(axes, opponents):
+    for row_axes, (opponent, kind) in zip(axes, panels):
         for ax, size in zip(row_axes, sizes):
             margins = {}
             for x in rows:
-                if x["opponent"] == opponent and x["size"] == size:
+                if x["opponent"] == opponent and x["size"] == size and x["map"] == kind:
                     margins.setdefault(x["update"], []).append(x["margin"])
             updates = sorted(margins)
             for result, color in RESULTS.items():
@@ -167,8 +171,8 @@ def eval_curves(run, rows, opponents, sizes, games):
             ax.yaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1))
             counts = sorted({len(m) for m in margins.values()})
             played = f"{counts[0]}–{counts[-1]}" if len(counts) > 1 else counts[0] if counts else 0
-            style(ax, f"vs {opponent}, {size[0]}x{size[1]}", f"Share of games won and lost ({played} per point); the "
-                  "rest are draws")
+            style(ax, f"vs {opponent}, {size[0]}x{size[1]} {kind}",
+                  f"Share of games won and lost ({played} per point); the rest are draws")
     fig.savefig(run / "plots" / "eval_curves.png", dpi=110, facecolor="white")
 
 
@@ -177,7 +181,8 @@ def main():
     parser.add_argument("run", help="the run's folder")
     parser.add_argument("--opponents", nargs="+", default=["capman", "pacman_agent"], help="folders in opponents/")
     parser.add_argument("--sizes", nargs="+", default=["20x7", "20x8"], help="random map sizes, width x height")
-    parser.add_argument("--games", type=int, default=20, help="per map size and team")
+    parser.add_argument("--maps", nargs="+", default=["random"], choices=["random", "inspired"], help="map kinds")
+    parser.add_argument("--games", type=int, default=20, help="per map size, map kind and team")
     parser.add_argument("--workers", type=int, default=24)
     parser.add_argument("--every", type=int, default=1, help="play only the checkpoints of every N updates (and final)")
     parser.add_argument("--start", type=int, default=0, help="play no checkpoint of an earlier update")
@@ -186,8 +191,8 @@ def main():
     (run / "plots").mkdir(exist_ok=True)
     sizes = [list(map(int, s.split("x"))) for s in args.sizes]
     learning_curves(run)
-    rows = evaluate(run, args.opponents, sizes, args.games, args.workers, args.every, args.start)
-    eval_curves(run, rows, args.opponents, sizes, args.games)
+    rows = evaluate(run, args.opponents, sizes, args.maps, args.games, args.workers, args.every, args.start)
+    eval_curves(run, rows, args.opponents, sizes, args.maps)
 
 
 if __name__ == "__main__":

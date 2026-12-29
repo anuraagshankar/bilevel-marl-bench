@@ -1,9 +1,10 @@
-"""Replays a game saved by record_replay.py, rendered in a window.
+"""Replays a game saved by record_replay.py or benchmark.py (replays in its config), rendered in a window.
 
     python replay.py replays/game.json [--frame-time 0.03] [--no-render]
 
 Needs only bilevel_marl_bench (no networks): it steps the env through the recorded joint actions. At the end it
-checks the final score and positions against the recording.
+checks the final score and positions against the recording. A replay with its map's layout (random and inspired maps)
+is played on that layout; one without, on the preset map it names.
 """
 
 import argparse
@@ -11,6 +12,7 @@ import json
 import random
 
 from bilevel_marl_bench import make, pacman_ctf
+from bilevel_marl_bench._internal.pacman_ctf.layout import Layout
 from bilevel_marl_bench.bilevel_env_wrapper import BilevelEnvWrapper
 
 
@@ -23,7 +25,15 @@ def main():
     replay = json.load(open(args.replay))
     pacman_ctf.FRAME_TIME = args.frame_time
     settings = {k: v for k, v in replay["env"].items() if k != "name"}
-    env = BilevelEnvWrapper(make(replay["env"]["name"], render_mode=None if args.no_render else "human", **settings))
+    layout = replay.get("layout")
+    if layout:  # Made as a random map's env, then given the layout.
+        settings |= {"map_name": "random", "map_size": (len(layout[0]), len(layout))}
+    env = make(replay["env"]["name"], render_mode=None if args.no_render else "human", **settings)
+    if layout:  # Not "random" from now on: the env would make a new maze at each reset.
+        game = env.unwrapped
+        game.layout, game.map_name = Layout("recorded", layout), "recorded"
+        game._set_zones()
+    env = BilevelEnvWrapper(env)
     # The team that moves first is drawn at reset: pick a seed that draws the recorded one.
     start = env.possible_agents.index(replay["first_mover"])
     env.reset(seed=next(s for s in range(1000) if random.Random(s).randint(0, 1) == start))
